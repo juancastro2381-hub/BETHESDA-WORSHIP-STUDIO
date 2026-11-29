@@ -24,6 +24,7 @@ import { createReferenceSongFixture } from '../../../frontend/src/core/canonical
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';
 import { ForbiddenError, ValidationError } from '../domain/errors.ts';
 import type { AuthenticatedUser } from '../domain/auth-types.ts';
+import { PG_FK_RESTRICT_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 
 describe('CR-05 & CR-08 — Transactional & Idempotent Catalog Commitment Suite', () => {
   const userAId = 'a1000000-0000-0000-0000-000000000001';
@@ -81,9 +82,8 @@ describe('CR-05 & CR-08 — Transactional & Idempotent Catalog Commitment Suite'
 
   after(async () => {
     for (const songId of createdSongIds) {
-      await db.delete(songSources).where(eq(songSources.songId, songId)).catch(() => {});
-      await db.delete(songVersions).where(eq(songVersions.songId, songId)).catch(() => {});
-      await db.delete(songs).where(eq(songs.id, songId)).catch(() => {});
+      await db.delete(songSources).where(eq(songSources.songId, songId));
+      await ignoreExpectedPgError(db.delete(songs).where(eq(songs.id, songId)), PG_FK_RESTRICT_CODES);
     }
     for (const jobId of createdJobIds) {
       await db.delete(songSources).where(eq(songSources.jobId, jobId));

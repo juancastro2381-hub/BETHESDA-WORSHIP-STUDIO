@@ -21,6 +21,7 @@ import { eq } from 'drizzle-orm';
 import { createReferenceSongFixture } from '../../../frontend/src/core/canonical-model/fixtures/reference-song.ts';
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';
 import { stopConversionQueue } from '../infrastructure/queue/conversion-queue.ts';
+import { PG_FK_RESTRICT_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 
 describe('Phase 2A-R — CR-08: Conversion Security & Anti-IDOR Suite', () => {
   let app: FastifyInstance;
@@ -320,9 +321,8 @@ describe('Phase 2A-R — CR-08: Conversion Security & Anti-IDOR Suite', () => {
     assert.strictEqual(linkedSources.length, 1, 'Debe existir exactamente 1 registro en song_sources');
     assert.strictEqual(linkedSources[0].songId, songId1);
 
-    // Limpieza de la canción creada (sujeta a inmutabilidad 0021)
-    await db.delete(songSources).where(eq(songSources.songId, songId1)).catch(() => {});
-    await db.delete(songVersions).where(eq(songVersions.songId, songId1)).catch(() => {});
-    await db.delete(songs).where(eq(songs.id, songId1)).catch(() => {});
+    // Limpieza de fuente no restringida (versiones y canción protegidas por 0021)
+    await db.delete(songSources).where(eq(songSources.songId, songId1));
+    await ignoreExpectedPgError(db.delete(songs).where(eq(songs.id, songId1)), PG_FK_RESTRICT_CODES);
   });
 });

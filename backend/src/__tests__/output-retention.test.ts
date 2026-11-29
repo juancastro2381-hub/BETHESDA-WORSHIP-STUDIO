@@ -21,6 +21,7 @@ import { db, pool } from '../db/index.ts';
 import { backgroundJobs, songSources, auditLogs, users } from '../db/schema.ts';
 import { OutputRetentionService } from '../application/output-retention-service.ts';
 import { LocalFileSystemStorageProvider } from '../domain/storage/storage-provider.ts';
+import { PG_FK_RESTRICT_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 
 describe('Phase 2B.1 — Output Retention & Orphan Collection Subsystem', () => {
   const testOutputDir = path.resolve(process.cwd(), 'storage', 'test-retention-outputs');
@@ -54,9 +55,8 @@ describe('Phase 2B.1 — Output Retention & Orphan Collection Subsystem', () => 
   });
 
   after(async () => {
-    await db.delete(auditLogs).where(eq(auditLogs.userId, testUserId)).catch(() => {});
     await db.delete(backgroundJobs).where(eq(backgroundJobs.userId, testUserId));
-    await db.delete(users).where(eq(users.id, testUserId)).catch(() => {});
+    await ignoreExpectedPgError(db.delete(users).where(eq(users.id, testUserId)), PG_FK_RESTRICT_CODES);
     await fs.rm(testOutputDir, { recursive: true, force: true });
     await fs.rm(testSourceDir, { recursive: true, force: true });
     await pool.end();

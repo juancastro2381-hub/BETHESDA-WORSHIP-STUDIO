@@ -36,6 +36,7 @@ import { DrizzleUserRepository } from '../repositories/user-repository.ts';
 import { LocalFileSystemSourceStorageProvider } from '../domain/ingestion/source-storage-provider.ts';
 import type { AuthenticatedUser } from '../domain/auth-types.ts';
 import { SourceIntegrityError } from '../domain/errors.ts';
+import { PG_FK_RESTRICT_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 
 // ---------------------------------------------------------------------------
 // Helpers para generación de binarios sintéticos MIDI
@@ -171,20 +172,19 @@ describe('Worship Studio — Phase 1B-R2 Final Integrity Remediation Suite', () 
   });
 
   after(async () => {
-    // Limpieza de datos creados en pruebas
+    // Limpieza de datos creados en pruebas (preservando song_versions e integridad 0021)
     for (const jId of createdJobIds) {
-      await db.delete(backgroundJobs).where(eq(backgroundJobs.id, jId)).catch(() => {});
+      await db.delete(backgroundJobs).where(eq(backgroundJobs.id, jId));
     }
     for (const sId of createdSourceIds) {
-      await db.delete(songSources).where(eq(songSources.id, sId)).catch(() => {});
+      await db.delete(songSources).where(eq(songSources.id, sId));
     }
     for (const sId of createdSongIds) {
-      await db.delete(songVersions).where(eq(songVersions.songId, sId)).catch(() => {});
-      await db.delete(songs).where(eq(songs.id, sId)).catch(() => {});
+      await ignoreExpectedPgError(db.delete(songs).where(eq(songs.id, sId)), PG_FK_RESTRICT_CODES);
     }
-    if (userAId) await db.delete(users).where(eq(users.id, userAId)).catch(() => {});
-    if (userBId) await db.delete(users).where(eq(users.id, userBId)).catch(() => {});
-    if (adminId) await db.delete(users).where(eq(users.id, adminId)).catch(() => {});
+    if (userAId) await ignoreExpectedPgError(db.delete(users).where(eq(users.id, userAId)), PG_FK_RESTRICT_CODES);
+    if (userBId) await ignoreExpectedPgError(db.delete(users).where(eq(users.id, userBId)), PG_FK_RESTRICT_CODES);
+    if (adminId) await ignoreExpectedPgError(db.delete(users).where(eq(users.id, adminId)), PG_FK_RESTRICT_CODES);
 
     await app.close();
   });

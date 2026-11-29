@@ -29,6 +29,7 @@ import { eq, inArray } from 'drizzle-orm';
 import { MidiParser } from '../domain/ingestion/adapters/midi/midi-parser.ts';
 import { VideoUrlIngestionAdapter } from '../domain/ingestion/adapters/video/video-url-adapter.ts';
 import { AudioIngestionAdapter } from '../domain/ingestion/adapters/audio/audio-adapter.ts';
+import { PG_FK_RESTRICT_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 
 // ---------------------------------------------------------------------------
 // Helpers para Generación de Archivos de Prueba en Memoria
@@ -235,12 +236,17 @@ describe('Worship Studio — Phase 1B Universal Music Ingestion Test Suite', () 
       await db.delete(backgroundJobs).where(inArray(backgroundJobs.id, Array.from(createdJobIds)));
     }
     if (createdSongIds.size > 0) {
-      await db.delete(songSources).where(inArray(songSources.songId, Array.from(createdSongIds))).catch(() => {});
-      await db.delete(songVersions).where(inArray(songVersions.songId, Array.from(createdSongIds))).catch(() => {});
-      await db.delete(songs).where(inArray(songs.id, Array.from(createdSongIds))).catch(() => {});
+      await db.delete(songSources).where(inArray(songSources.songId, Array.from(createdSongIds)));
+      await ignoreExpectedPgError(
+        db.delete(songs).where(inArray(songs.id, Array.from(createdSongIds))),
+        PG_FK_RESTRICT_CODES
+      );
     }
     if (createdUserIds.size > 0) {
-      await db.delete(users).where(inArray(users.id, Array.from(createdUserIds))).catch(() => {});
+      await ignoreExpectedPgError(
+        db.delete(users).where(inArray(users.id, Array.from(createdUserIds))),
+        PG_FK_RESTRICT_CODES
+      );
     }
     await app.close();
   });

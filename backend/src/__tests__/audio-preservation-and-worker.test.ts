@@ -62,6 +62,7 @@ import {
 } from '../domain/audio/audio-signature-validator.ts';
 import { AudioIngestionAdapter } from '../domain/ingestion/adapters/audio/audio-adapter.ts';
 import { globalPythonAudioWorkerBridge } from '../infrastructure/python-worker/python-audio-worker-bridge.ts';
+import { PG_FK_RESTRICT_CODES, PG_USER_TEARDOWN_CODES, extractPgErrorCode, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 
 // Generador de fixtures binarias mínimas válidas
 function makeMpegFrame(bitrateKbps = 128, sampleRate = 44100, isMono = false): Buffer {
@@ -284,7 +285,7 @@ describe('WS-AUDIO-01 — Gate 1 Comprehensive Audio Acceptance Suite', () => {
         }
         return res.rowCount ?? res.rows.length;
       } catch (err: any) {
-        if (err?.code === '55000') {
+        if (extractPgErrorCode(err) === '55000') {
           return 0; // audit_logs inmutable por trigger Migration 0021
         }
         throw err;
@@ -304,7 +305,7 @@ describe('WS-AUDIO-01 — Gate 1 Comprehensive Audio Acceptance Suite', () => {
       }
       return res.rowCount ?? res.rows.length;
     } catch (err: any) {
-      if (err?.code === '55000') {
+      if (extractPgErrorCode(err) === '55000') {
         return 0; // audit_logs inmutable por trigger Migration 0021
       }
       throw err;
@@ -521,12 +522,6 @@ describe('WS-AUDIO-01 — Gate 1 Comprehensive Audio Acceptance Suite', () => {
           1,
           'El registro histórico AUDIO_ no correlacionado debe sobrevivir intacto a toda la suite y su limpieza.'
         );
-        await pool
-          .query(
-            "DELETE FROM audit_logs WHERE id = $1 AND metadata->>'historicalSeedMarker' = $2",
-            [historicalSeedAuditId, HISTORICAL_SEED_MARKER]
-          )
-          .catch(() => {});
       }
 
       if (preExistingAuditLogIds.length > 0) {
@@ -545,10 +540,10 @@ describe('WS-AUDIO-01 — Gate 1 Comprehensive Audio Acceptance Suite', () => {
     }
 
     if (createdSongIds.size > 0) {
-      await pool.query('DELETE FROM songs WHERE id = ANY($1)', [Array.from(createdSongIds)]).catch(() => {});
+      await ignoreExpectedPgError(pool.query('DELETE FROM songs WHERE id = ANY($1)', [Array.from(createdSongIds)]), PG_FK_RESTRICT_CODES);
     }
     if (createdUserIds.size > 0) {
-      await pool.query('DELETE FROM users WHERE id = ANY($1)', [Array.from(createdUserIds)]).catch(() => {});
+      await ignoreExpectedPgError(pool.query('DELETE FROM users WHERE id = ANY($1)', [Array.from(createdUserIds)]), PG_USER_TEARDOWN_CODES);
     }
 
     for (const relStoragePath of createdAudioStoragePaths) {
@@ -2745,14 +2740,8 @@ describe('WS-AUDIO-01 — Gate 1 Comprehensive Audio Acceptance Suite', () => {
       );
       assert.strictEqual(survivingRes.rows.length, historicalSeedAuditId ? 3 : 2);
     } finally {
-      await scopeA.cleanup().catch(() => 0);
-      await scopeB.cleanup().catch(() => 0);
-      await pool
-        .query(
-          "DELETE FROM audit_logs WHERE id = $1 AND metadata->>'tempControlMarker' = $2",
-          [controlRow.id, controlMarker]
-        )
-        .catch(() => {});
+      await scopeA.cleanup();
+      await scopeB.cleanup();
     }
   });
 
@@ -4060,15 +4049,6 @@ describe('WS-AUDIO-01 — Gate 1 Comprehensive Audio Acceptance Suite', () => {
       assert.strictEqual(activateV1Res.statusCode, 200, activateV1Res.body);
       assert.strictEqual(activateV1Res.json().data.version.id, originalVersionId);
     } finally {
-      await pool
-        .query(
-          `DELETE FROM audit_logs
-           WHERE resource = $1
-              OR metadata->>'audioAssetId' = $1
-              OR resource = $2`,
-          [uploadedAsset.id, draftContainerSong.id]
-        )
-        .catch(() => {});
       await pool.query(
         `DELETE FROM omr_proposal_measures
          WHERE proposal_id IN (
@@ -4076,18 +4056,14 @@ describe('WS-AUDIO-01 — Gate 1 Comprehensive Audio Acceptance Suite', () => {
          )`,
         [uploadedAsset.id]
       );
-      await pool
-        .query(
-          `DELETE FROM omr_proposals WHERE raw_payload->>'audioAssetId' = $1`,
-          [uploadedAsset.id]
-        )
-        .catch(() => {});
-      await pool
-        .query(
-          `DELETE FROM background_jobs WHERE input_ref = $1 OR output_ref = $1`,
-          [uploadedAsset.id]
-        )
-        .catch(() => {});
+      await ignoreExpectedPgError(
+        pool.query(`DELETE FROM omr_proposals WHERE raw_payload->>'audioAssetId' = $1`, [uploadedAsset.id]),
+        PG_FK_RESTRICT_CODES
+      );
+      await pool.query(
+        `DELETE FROM background_jobs WHERE input_ref = $1 OR output_ref = $1`,
+        [uploadedAsset.id]
+      );
       await audioService.deleteAudio(uploadedAsset.id).catch(() => {});
       createdAudioStoragePaths.delete(uploadedAsset.storagePath);
     }

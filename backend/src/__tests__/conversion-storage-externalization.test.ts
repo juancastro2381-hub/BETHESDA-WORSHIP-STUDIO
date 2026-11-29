@@ -28,6 +28,7 @@ import { DrizzleSongVersionRepository } from '../repositories/version-repository
 import { createReferenceSongFixture } from '../../../frontend/src/core/canonical-model/fixtures/reference-song.ts';
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';
 import type { AuthenticatedUser } from '../domain/auth-types.ts';
+import { PG_FK_RESTRICT_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 
 describe('Phase 2B.1 — Conversion Storage Externalization & TOAST Optimization', () => {
   const testOutputDir = path.resolve(process.cwd(), 'storage', 'test-conversion-outputs');
@@ -344,10 +345,9 @@ describe('Phase 2B.1 — Conversion Storage Externalization & TOAST Optimization
     const idempotentResult = await jobService.commitJobToCatalog(completedJob.id, testUser);
     assert.equal(idempotentResult.song.id, committedResult.song.id);
 
-    // Limpieza de canciones creadas (sujeta a inmutabilidad 0021)
-    await db.delete(songSources).where(eq(songSources.jobId, completedJob.id)).catch(() => {});
-    await db.delete(songVersions).where(eq(songVersions.songId, committedResult.song.id)).catch(() => {});
-    await db.delete(songs).where(eq(songs.id, committedResult.song.id)).catch(() => {});
+    // Limpieza de fuente no restringida (canción con versiones protegida por 0021)
+    await db.delete(songSources).where(eq(songSources.jobId, completedJob.id));
+    await ignoreExpectedPgError(db.delete(songs).where(eq(songs.id, committedResult.song.id)), PG_FK_RESTRICT_CODES);
   });
 
   it('debe manejar compatibilidad dual de lectura y respetar política de podado (prunedAt)', async () => {
@@ -602,10 +602,9 @@ describe('Phase 2B.1 — Conversion Storage Externalization & TOAST Optimization
     assert(savedVersion !== undefined);
     assert.equal((savedVersion.canonicalPayload as any).title, fixture.title);
 
-    // Limpieza
-    await db.delete(songSources).where(eq(songSources.jobId, massiveJobId)).catch(() => {});
-    await db.delete(songVersions).where(eq(songVersions.songId, committed.song.id)).catch(() => {});
-    await db.delete(songs).where(eq(songs.id, committed.song.id)).catch(() => {});
-    await db.delete(backgroundJobs).where(eq(backgroundJobs.id, massiveJobId)).catch(() => {});
+    // Limpieza (canción con versiones protegida por 0021 ON DELETE RESTRICT)
+    await db.delete(songSources).where(eq(songSources.jobId, massiveJobId));
+    await ignoreExpectedPgError(db.delete(songs).where(eq(songs.id, committed.song.id)), PG_FK_RESTRICT_CODES);
+    await db.delete(backgroundJobs).where(eq(backgroundJobs.id, massiveJobId));
   });
 });

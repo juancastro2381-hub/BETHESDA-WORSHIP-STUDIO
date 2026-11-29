@@ -24,6 +24,7 @@ import { DrizzleUserRepository } from '../repositories/user-repository.ts';
 import { JwtTokenService } from '../application/token-service.ts';
 import { env } from '../config/env.ts';
 import type { UserEntity } from '../domain/auth-types.ts';
+import { PG_FK_RESTRICT_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 
 describe('Phase 2C — Workstream 5 (WS5): Fastify HTTP API Integration & RBAC Guards (/api/v1/setlists)', () => {
   let app: FastifyInstance;
@@ -192,9 +193,7 @@ describe('Phase 2C — Workstream 5 (WS5): Fastify HTTP API Integration & RBAC G
     // 2. Limpiar usuarios de prueba (preservando audit_logs inmutables bajo 0021 ON DELETE RESTRICT)
     if (createdUserIds.size > 0) {
       const uIds = Array.from(createdUserIds);
-      await pool.query('DELETE FROM users WHERE id = ANY($1)', [uIds]).catch((err: any) => {
-        if (err?.code !== '23001' && err?.code !== '23503') throw err;
-      });
+      await ignoreExpectedPgError(pool.query('DELETE FROM users WHERE id = ANY($1)', [uIds]), PG_FK_RESTRICT_CODES);
     }
 
     await app.close();

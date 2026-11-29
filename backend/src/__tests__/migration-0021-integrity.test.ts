@@ -35,6 +35,7 @@ import { DrizzleSongVersionRepository } from '../repositories/version-repository
 import { DrizzleSetlistRepository } from '../repositories/setlist-repository.ts';
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';
 import { createReferenceSongFixture } from '../../../frontend/src/core/canonical-model/fixtures/reference-song.ts';
+import { PG_FK_RESTRICT_CODES, PG_USER_TEARDOWN_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -351,6 +352,22 @@ describe('GATE 4 Stage 2A — Migration 0021 Structural Hardening & Immutability
     await assert.rejects(
       async () => runtimePool!.query("UPDATE public.audit_logs SET resource = 'x'"),
       (err: any) => err?.code === '42501' || err?.code === '55000'
+    );
+
+    // Helper de limpieza: filtra SQLSTATE permitido (23001/23503/55000) y re-lanza errores inesperados (08006)
+    const filtered = await ignoreExpectedPgError(
+      pool.query('DELETE FROM public.users WHERE id = $1', [adminUserId]),
+      PG_USER_TEARDOWN_CODES
+    );
+    assert.strictEqual(filtered, undefined);
+
+    await assert.rejects(
+      () =>
+        ignoreExpectedPgError(
+          Promise.reject(Object.assign(new Error('unexpected connection failure'), { code: '08006' })),
+          PG_FK_RESTRICT_CODES
+        ),
+      (err: any) => err?.code === '08006'
     );
   });
 });

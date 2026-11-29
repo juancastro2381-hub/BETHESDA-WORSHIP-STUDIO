@@ -54,7 +54,7 @@ import type { AuditLogEntity, UserEntity } from '../domain/auth-types.ts';
 import type { SongEntity } from '../domain/types.ts';
 import { ValidationError, ForbiddenError, PersistenceError } from '../domain/errors.ts';
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';
-import { createReferenceSongFixture } from '../../../frontend/src/core/canonical-model/fixtures/reference-song.ts';
+import { createReferenceSongFixture } from '@bethesda/music-core/fixtures';
 import {
   inspectAudioSignature,
   validateAudioBuffer,

@@ -36,21 +36,29 @@ import {
 } from '../repositories/omr-proposal-repository.ts';
 import { ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from '../domain/errors.ts';
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';
-import { CanonicalMusicPayload } from '../../../frontend/src/core/canonical-model/canonical-music-payload.ts';
-import { Measure } from '../../../frontend/src/core/canonical-model/measure.ts';
-import { TimeSignature } from '../../../frontend/src/core/canonical-model/time-signature.ts';
-import { KeySignatureReference } from '../../../frontend/src/core/canonical-model/key-signature-reference.ts';
-import { Timeline } from '../../../frontend/src/core/canonical-model/timeline.ts';
-import { TempoEvent, TempoMap } from '../../../frontend/src/core/canonical-model/tempo-map.ts';
-import { ChordEvent } from '../../../frontend/src/core/canonical-model/chord-event.ts';
-import { Note, Rest, Voice } from '../../../frontend/src/core/canonical-model/musical-event.ts';
-import { LyricSyllable } from '../../../frontend/src/core/canonical-model/lyric-syllable.ts';
-import { CANONICAL_TPQN } from '../../../frontend/src/core/canonical-model/types.ts';
-import { Chord } from '../../../frontend/src/core/music-theory/chord.ts';
-import { MusicalKey } from '../../../frontend/src/core/music-theory/musical-key.ts';
-import { type BaseNoteLetter, NoteName } from '../../../frontend/src/core/music-theory/note-name.ts';
-import { Pitch } from '../../../frontend/src/core/music-theory/pitch.ts';
-import { Accidental } from '../../../frontend/src/core/music-theory/accidental.ts';
+import {
+  CanonicalMusicPayload,
+  Measure,
+  TimeSignature,
+  KeySignatureReference,
+  Timeline,
+  TempoEvent,
+  TempoMap,
+  ChordEvent,
+  Note,
+  Rest,
+  Voice,
+  LyricSyllable,
+  CANONICAL_TPQN,
+} from '@bethesda/music-core/canonical-model';
+import {
+  Chord,
+  MusicalKey,
+  type BaseNoteLetter,
+  NoteName,
+  Pitch,
+  Accidental,
+} from '@bethesda/music-core/music-theory';
 import type { CreateSongDTO } from '../domain/types.ts';
 
 // Schema de validación Zod unificado con el límite estricto de 15MB

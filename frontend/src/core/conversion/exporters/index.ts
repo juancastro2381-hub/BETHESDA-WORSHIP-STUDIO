@@ -1,11 +1,5 @@
 /**
  * @file index.ts
- * @description Exportador barril para todos los serializadores de exportación (Fase 2A).
+ * @description Adaptador de compatibilidad hacia atrás que re-exporta desde @bethesda/music-core/conversion.
  */
-
-export * from './musicxml-serializer.ts';
-export * from './midi-serializer.ts';
-export * from './chordpro-serializer.ts';
-export * from './lyrics-serializer.ts';
-export * from './tablature-serializer.ts';
-
+export * from '@bethesda/music-core/conversion';

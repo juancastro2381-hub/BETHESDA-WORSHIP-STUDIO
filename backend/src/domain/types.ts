@@ -3,8 +3,7 @@
  * @description Definiciones de tipos y DTOs de dominio para la persistencia backend (Fase 2A).
  */
 
-import type { CanonicalMusicPayloadJSON } from '../../../frontend/src/core/canonical-model/index.ts';
-
+import type { CanonicalMusicPayloadJSON } from '@bethesda/music-core/canonical-model';
 export type SongReviewStatus = 'DRAFT' | 'APPROVED' | 'ARCHIVED';
 
 export type SongSourceFormat =

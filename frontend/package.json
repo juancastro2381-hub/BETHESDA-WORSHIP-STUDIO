@@ -15,15 +15,16 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@types/node": "^26.6.2",
+    "@types/node": "^24.10.9",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.1",
     "tsx": "^4.19.3",
-    "typescript": "^7.0.2",
+    "typescript": "^5.9.3",
     "vite": "^8.3.0"
   },
   "dependencies": {
+    "@bethesda/music-core": "*",
     "@coderline/alphatab": "^1.8.4",
     "opensheetmusicdisplay": "^2.1.2",
     "react": "^19.3.0",

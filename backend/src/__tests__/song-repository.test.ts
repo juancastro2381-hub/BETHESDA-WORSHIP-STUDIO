@@ -11,8 +11,7 @@ import { runMigrations } from '../db/migrate.ts';
 import { DrizzleSongRepository } from '../repositories/song-repository.ts';
 import { DrizzleSongVersionRepository } from '../repositories/version-repository.ts';
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';
-import { createReferenceSongFixture } from '../../../frontend/src/core/canonical-model/fixtures/reference-song.ts';
-
+import { createReferenceSongFixture } from '@bethesda/music-core/fixtures';
 describe('Phase 2A — Persistence Repository Tests (PostgreSQL + Drizzle)', () => {
   const songRepo = new DrizzleSongRepository(db);
   const versionRepo = new DrizzleSongVersionRepository(db);

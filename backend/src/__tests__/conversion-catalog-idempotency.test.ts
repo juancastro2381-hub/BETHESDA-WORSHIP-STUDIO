@@ -20,7 +20,7 @@ import { DrizzleSongVersionRepository } from '../repositories/version-repository
 import { SongService } from '../application/song-service.ts';
 import { ConversionJobService } from '../application/conversion-job-service.ts';
 import { stopConversionQueue } from '../infrastructure/queue/conversion-queue.ts';
-import { createReferenceSongFixture } from '../../../frontend/src/core/canonical-model/fixtures/reference-song.ts';
+import { createReferenceSongFixture } from '@bethesda/music-core/fixtures';
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';
 import { ForbiddenError, ValidationError } from '../domain/errors.ts';
 import type { AuthenticatedUser } from '../domain/auth-types.ts';

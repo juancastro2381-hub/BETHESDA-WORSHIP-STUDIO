@@ -12,7 +12,16 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const require = createRequire(import.meta.url);
+async function loadPgBossWorkerClass(): Promise<any> {
+  const pgBossDistDir = path.dirname(require.resolve('pg-boss'));
+  const workerMod = await import(pathToFileURL(path.join(pgBossDistDir, 'worker.js')).href);
+  return workerMod.default;
+}
 import { eq, and, lt } from 'drizzle-orm';
 import { db, pool } from '../db/index.ts';
 import { backgroundJobs, users, songSources } from '../db/schema.ts';
@@ -795,7 +804,7 @@ describe('Phase 2A-R2.2.1 — Final Certification Suite (WS01 - WS04)', { concur
     });
 
     it('2.8 R32-08 [INTEGRATION]: Real pg-boss partial shutdown failure (Promise.allSettled absorbs worker.stop error, real getWipData detects failure, second consumer survives)', async () => {
-      const { default: WorkerClass } = await import('../../node_modules/pg-boss/dist/worker.js');
+      const WorkerClass = await loadPgBossWorkerClass();
       const boss = getConversionQueue();
 
       // Iniciar dos workers reales en la cola de conversión sobre PostgreSQL real
@@ -1689,7 +1698,7 @@ describe('Phase 2A-R2.2.1 — Final Certification Suite (WS01 - WS04)', { concur
     });
 
     it('2.29 R331-REAL-03 [INTEGRATION]: Real recovery failure under identity loss preserves ERROR and fail-closed state without corrupting peer consumers', async () => {
-      const { default: WorkerClass } = await import('../../node_modules/pg-boss/dist/worker.js');
+      const WorkerClass = await loadPgBossWorkerClass();
       const boss = getConversionQueue();
       const originalWork = boss.work.bind(boss);
       const originalWorkerStop = (WorkerClass as any).prototype.stop;

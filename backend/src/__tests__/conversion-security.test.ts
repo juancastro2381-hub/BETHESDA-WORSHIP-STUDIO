@@ -18,7 +18,7 @@ import { env } from '../config/env.ts';
 import { db, pool } from '../db/index.ts';
 import { users, backgroundJobs, songs, songVersions, songSources } from '../db/schema.ts';
 import { eq } from 'drizzle-orm';
-import { createReferenceSongFixture } from '../../../frontend/src/core/canonical-model/fixtures/reference-song.ts';
+import { createReferenceSongFixture } from '@bethesda/music-core/fixtures';
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';
 import { stopConversionQueue } from '../infrastructure/queue/conversion-queue.ts';
 import { PG_FK_RESTRICT_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';

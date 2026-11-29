@@ -36,33 +36,42 @@ import {
   type PythonWorkerTargetEvaluation,
 } from '../infrastructure/python-worker/python-audio-worker-bridge.ts';
 import { CanonicalSerializer, CanonicalDeserializer } from '../domain/canonical-serializer.ts';
-import { CanonicalMusicPayload, type CanonicalMusicPayloadJSON } from '../../../frontend/src/core/canonical-model/canonical-music-payload.ts';
-import { Measure } from '../../../frontend/src/core/canonical-model/measure.ts';
-import { Section } from '../../../frontend/src/core/canonical-model/section.ts';
-import { Timeline } from '../../../frontend/src/core/canonical-model/timeline.ts';
-import { TempoEvent, TempoMap } from '../../../frontend/src/core/canonical-model/tempo-map.ts';
-import { TimeSignature } from '../../../frontend/src/core/canonical-model/time-signature.ts';
-import { KeySignatureReference } from '../../../frontend/src/core/canonical-model/key-signature-reference.ts';
-import { ChordEvent, type ChordEvidenceStatus } from '../../../frontend/src/core/canonical-model/chord-event.ts';
-import { Note, Rest, Voice } from '../../../frontend/src/core/canonical-model/musical-event.ts';
-import { LyricSyllable } from '../../../frontend/src/core/canonical-model/lyric-syllable.ts';
-import { InstrumentTrack } from '../../../frontend/src/core/canonical-model/instrument-track.ts';
-import { CANONICAL_TPQN } from '../../../frontend/src/core/canonical-model/types.ts';
-import { MidiExportGatekeeper } from '../../../frontend/src/core/canonical-model/midi-export-gatekeeper.ts';
-import { Chord } from '../../../frontend/src/core/music-theory/chord.ts';
-import { MusicalKey } from '../../../frontend/src/core/music-theory/musical-key.ts';
-import { NoteName, type BaseNoteLetter } from '../../../frontend/src/core/music-theory/note-name.ts';
-import { Accidental } from '../../../frontend/src/core/music-theory/accidental.ts';
-import { Pitch } from '../../../frontend/src/core/music-theory/pitch.ts';
-import { UnifiedMusicImporter } from '../../../frontend/src/core/ingestion/unified-importer.ts';
+import {
+  CanonicalMusicPayload,
+  type CanonicalMusicPayloadJSON,
+  Measure,
+  Section,
+  Timeline,
+  TempoEvent,
+  TempoMap,
+  TimeSignature,
+  KeySignatureReference,
+  ChordEvent,
+  type ChordEvidenceStatus,
+  Note,
+  Rest,
+  Voice,
+  LyricSyllable,
+  InstrumentTrack,
+  CANONICAL_TPQN,
+  MidiExportGatekeeper,
+} from '@bethesda/music-core/canonical-model';
+import {
+  Chord,
+  MusicalKey,
+  NoteName,
+  type BaseNoteLetter,
+  Accidental,
+  Pitch,
+} from '@bethesda/music-core/music-theory';
+import { UnifiedMusicImporter } from '@bethesda/music-core/ingestion';
 import {
   CanonicalToChordProSerializer,
   CanonicalToLyricsSerializer,
   CanonicalToMidiSerializer,
   CanonicalToMusicXmlSerializer,
   CanonicalToTablatureSerializer,
-} from '../../../frontend/src/core/conversion/exporters/index.ts';
-
+} from '@bethesda/music-core/conversion';
 export type AudioConversionWorkflowState =
   | 'AUDIO_PRESERVED'
   | 'ANALYSIS_QUEUED'

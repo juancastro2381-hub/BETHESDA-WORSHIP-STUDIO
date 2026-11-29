@@ -200,12 +200,28 @@ export class PythonWorkerError extends Error {
   }
 }
 
+/**
+ * Resuelve la raíz del repositorio subiendo desde __dirname (compatible con `src/` y `dist/`).
+ */
+export function resolveRepoRoot(startDir: string = __dirname): string {
+  let currentDir = path.resolve(startDir);
+  for (let i = 0; i < 8; i++) {
+    if (fs.existsSync(path.join(currentDir, 'workers', 'audio_worker', 'main.py'))) {
+      return currentDir;
+    }
+    const parentDir = path.dirname(currentDir);
+    if (parentDir === currentDir) break;
+    currentDir = parentDir;
+  }
+  return path.resolve(startDir, '../../../../');
+}
+
 export class PythonAudioWorkerBridge {
   private pythonExecutable: string | null = null;
   private workerScriptPath: string;
 
   public constructor(customPythonPath?: string, customScriptPath?: string) {
-    const repoRoot = path.resolve(__dirname, '../../../../');
+    const repoRoot = resolveRepoRoot(__dirname);
     this.workerScriptPath =
       customScriptPath ?? path.resolve(repoRoot, 'workers/audio_worker/main.py');
     if (customPythonPath) {
@@ -221,7 +237,7 @@ export class PythonAudioWorkerBridge {
       return this.pythonExecutable;
     }
 
-    const repoRoot = path.resolve(__dirname, '../../../../');
+    const repoRoot = resolveRepoRoot(__dirname);
     const venvWindows = path.resolve(repoRoot, 'workers/audio_worker/.venv/Scripts/python.exe');
     const venvUnix = path.resolve(repoRoot, 'workers/audio_worker/.venv/bin/python');
 

@@ -17,13 +17,16 @@ import { JwtTokenService } from '../application/token-service.ts';
 import { DrizzleUserRepository } from '../repositories/user-repository.ts';
 import { DrizzleSongRepository } from '../repositories/song-repository.ts';
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';
-import { CanonicalMusicPayload } from '../../../frontend/src/core/canonical-model/canonical-music-payload.ts';
-import { ChordEvent } from '../../../frontend/src/core/canonical-model/chord-event.ts';
-import { Measure } from '../../../frontend/src/core/canonical-model/measure.ts';
-import { TempoEvent, TempoMap } from '../../../frontend/src/core/canonical-model/tempo-map.ts';
-import { TimeSignature } from '../../../frontend/src/core/canonical-model/time-signature.ts';
-import { Timeline } from '../../../frontend/src/core/canonical-model/timeline.ts';
-import { Chord } from '../../../frontend/src/core/music-theory/chord.ts';
+import {
+  CanonicalMusicPayload,
+  ChordEvent,
+  Measure,
+  TempoEvent,
+  TempoMap,
+  TimeSignature,
+  Timeline,
+} from '@bethesda/music-core/canonical-model';
+import { Chord } from '@bethesda/music-core/music-theory';
 import { PG_FK_RESTRICT_CODES, PG_USER_TEARDOWN_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 
 function buildMinimalValidMidiBase64(): string {

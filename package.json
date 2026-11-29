@@ -1,0 +1,29 @@
+{
+  "name": "bethesda-worship-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "prepare": "npm run build:core",
+    "typecheck": "npm run build:core && npm run typecheck --workspace=@bethesda/music-core && npm run typecheck --workspace=@bethesda/backend && npm run typecheck --workspace=@bethesda/frontend",
+    "build:core": "npm run build --workspace=@bethesda/music-core",
+    "build:backend": "npm run build --workspace=@bethesda/music-core && npm run build --workspace=@bethesda/backend",
+    "build:frontend": "npm run build --workspace=@bethesda/music-core && npm run build --workspace=@bethesda/frontend",
+    "build": "npm run build:core && npm run build --workspace=@bethesda/backend && npm run build --workspace=@bethesda/frontend",
+    "test:core": "npm run build:core && npm run test --workspace=@bethesda/music-core",
+    "test:backend": "npm run build:core && npm run test --workspace=@bethesda/backend",
+    "test:frontend": "npm run build:core && npm run test --workspace=@bethesda/frontend",
+    "dev:backend": "npm run build:core && npm run dev --workspace=@bethesda/backend",
+    "dev:frontend": "npm run build:core && npm run dev --workspace=@bethesda/frontend"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.9",
+    "tsx": "^4.19.3",
+    "typescript": "^5.9.3"
+  }
+}

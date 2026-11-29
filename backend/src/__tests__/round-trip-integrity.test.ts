@@ -36,17 +36,13 @@ import { DrizzleSongVersionRepository } from '../repositories/version-repository
 import { SongService } from '../application/song-service.ts';
 import { IngestionPersistenceService } from '../application/ingestion-persistence-service.ts';
 import { CanonicalDeserializer } from '../domain/canonical-serializer.ts';
-import {
-  loadRealFixture,
-  REAL_FIXTURE_PATHS,
-} from '../../../frontend/src/core/ingestion/fixtures/real-files.ts';
+import { loadRealFixture, REAL_FIXTURE_PATHS } from '@bethesda/music-core/fixtures/node';
 import {
   ProjectionService,
   InstrumentRegistry,
   ViewPreference,
-} from '../../../frontend/src/core/projection/index.ts';
-import { CanonicalMusicPayload } from '../../../frontend/src/core/canonical-model/index.ts';
-
+} from '@bethesda/music-core/projection';
+import { CanonicalMusicPayload } from '@bethesda/music-core/canonical-model';
 describe('Phase 2A — Round-Trip Persistence & Invariant Integrity Tests', () => {
   const songRepo = new DrizzleSongRepository();
   const versionRepo = new DrizzleSongVersionRepository();

@@ -11,7 +11,7 @@
 
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { ChordProImporter } from '../../../../../../frontend/src/core/ingestion/chordpro/chordpro-importer.ts';
+import { ChordProImporter } from '@bethesda/music-core/ingestion';
 import { ValidationError } from '../../../errors.ts';
 import type { AuthenticatedUser } from '../../../auth-types.ts';
 import type {

@@ -23,12 +23,15 @@ import {
   Timeline,
   TimeSignature,
   Voice,
-} from '../../../../../../frontend/src/core/canonical-model/index.ts';
-import { Pitch } from '../../../../../../frontend/src/core/music-theory/pitch.ts';
-import { NoteName } from '../../../../../../frontend/src/core/music-theory/note-name.ts';
-import { Chord } from '../../../../../../frontend/src/core/music-theory/chord.ts';
-import { MusicalKey } from '../../../../../../frontend/src/core/music-theory/musical-key.ts';
-import { TempoEvent, TempoMap } from '../../../../../../frontend/src/core/canonical-model/tempo-map.ts';
+  TempoEvent,
+  TempoMap,
+} from '@bethesda/music-core/canonical-model';
+import {
+  Pitch,
+  NoteName,
+  Chord,
+  MusicalKey,
+} from '@bethesda/music-core/music-theory';
 import { ValidationError } from '../../../errors.ts';
 import type { AuthenticatedUser } from '../../../auth-types.ts';
 import type {

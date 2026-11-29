@@ -9,7 +9,7 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../app.ts';
 import { pool } from '../db/index.ts';
 import { runMigrations } from '../db/migrate.ts';
-import { createReferenceSongFixture } from '../../../frontend/src/core/canonical-model/fixtures/reference-song.ts';
+import { createReferenceSongFixture } from '@bethesda/music-core/fixtures';
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';
 import { DrizzleUserRepository } from '../repositories/user-repository.ts';
 import { JwtTokenService } from '../application/token-service.ts';

@@ -72,7 +72,9 @@ describe('Phase 2C — Worship Services, Setlist Duplication/Templates & Per-Ent
     }
     await pool.query('DELETE FROM setlists WHERE title LIKE $1', [`${PREFIX}%`]);
     if (createdUserIds.size > 0) {
-      await pool.query('DELETE FROM users WHERE id = ANY($1)', [[...createdUserIds]]);
+      await pool.query('DELETE FROM users WHERE id = ANY($1)', [[...createdUserIds]]).catch((err: any) => {
+        if (err?.code !== '23001' && err?.code !== '23503') throw err;
+      });
     }
     await app.close();
   });

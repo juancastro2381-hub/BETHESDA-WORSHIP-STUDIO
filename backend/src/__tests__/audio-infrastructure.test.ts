@@ -113,12 +113,12 @@ describe('Workstream A — Audio Infrastructure, Download & Range Streaming Suit
   after(async () => {
     if (createdSongIds.size > 0) {
       const sIds = Array.from(createdSongIds);
-      await pool.query('DELETE FROM songs WHERE id = ANY($1)', [sIds]);
+      await pool.query('DELETE FROM songs WHERE id = ANY($1)', [sIds]).catch(() => {});
     }
 
     if (createdUserIds.size > 0) {
       const uIds = Array.from(createdUserIds);
-      await pool.query('DELETE FROM users WHERE id = ANY($1)', [uIds]);
+      await pool.query('DELETE FROM users WHERE id = ANY($1)', [uIds]).catch(() => {});
     }
 
     await app.close();

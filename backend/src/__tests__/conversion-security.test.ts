@@ -56,19 +56,19 @@ describe('Phase 2A-R — CR-08: Conversion Security & Anti-IDOR Suite', () => {
 
     tokenUserA = tokenService.signAccessToken({
       id: userAId,
-      email: 'userA@bethesda.com',
+      email: 'conv-sec-usera@bethesda.com',
       role: 'WORSHIP_LEADER',
     }).token;
 
     tokenUserB = tokenService.signAccessToken({
       id: userBId,
-      email: 'userB@bethesda.com',
+      email: 'conv-sec-userb@bethesda.com',
       role: 'MUSICIAN',
     }).token;
 
     tokenAdmin = tokenService.signAccessToken({
       id: adminId,
-      email: 'admin@bethesda.com',
+      email: 'conv-sec-admin@bethesda.com',
       role: 'ADMIN',
     }).token;
 
@@ -77,7 +77,7 @@ describe('Phase 2A-R — CR-08: Conversion Security & Anti-IDOR Suite', () => {
       .insert(users)
       .values({
         id: userAId,
-        email: 'userA@bethesda.com',
+        email: 'conv-sec-usera@bethesda.com',
         passwordHash: '$argon2id$v=19$m=65536,t=3,p=4$dummyhashuserA',
         firstName: 'Usuario',
         lastName: 'A',
@@ -95,7 +95,7 @@ describe('Phase 2A-R — CR-08: Conversion Security & Anti-IDOR Suite', () => {
       .values([
         {
           id: userBId,
-          email: 'userB@bethesda.com',
+          email: 'conv-sec-userb@bethesda.com',
           passwordHash: '$argon2id$v=19$m=65536,t=3,p=4$dummyhashuserB',
           firstName: 'Usuario',
           lastName: 'B',
@@ -105,7 +105,7 @@ describe('Phase 2A-R — CR-08: Conversion Security & Anti-IDOR Suite', () => {
         },
         {
           id: adminId,
-          email: 'admin@bethesda.com',
+          email: 'conv-sec-admin@bethesda.com',
           passwordHash: '$argon2id$v=19$m=65536,t=3,p=4$dummyhashadmin',
           firstName: 'Admin',
           lastName: 'Bethesda',
@@ -320,9 +320,9 @@ describe('Phase 2A-R — CR-08: Conversion Security & Anti-IDOR Suite', () => {
     assert.strictEqual(linkedSources.length, 1, 'Debe existir exactamente 1 registro en song_sources');
     assert.strictEqual(linkedSources[0].songId, songId1);
 
-    // Limpieza de la canción creada
-    await db.delete(songSources).where(eq(songSources.songId, songId1));
-    await db.delete(songVersions).where(eq(songVersions.songId, songId1));
-    await db.delete(songs).where(eq(songs.id, songId1));
+    // Limpieza de la canción creada (sujeta a inmutabilidad 0021)
+    await db.delete(songSources).where(eq(songSources.songId, songId1)).catch(() => {});
+    await db.delete(songVersions).where(eq(songVersions.songId, songId1)).catch(() => {});
+    await db.delete(songs).where(eq(songs.id, songId1)).catch(() => {});
   });
 });

@@ -54,9 +54,9 @@ describe('Phase 2B.1 — Output Retention & Orphan Collection Subsystem', () => 
   });
 
   after(async () => {
-    await db.delete(auditLogs).where(eq(auditLogs.userId, testUserId));
+    await db.delete(auditLogs).where(eq(auditLogs.userId, testUserId)).catch(() => {});
     await db.delete(backgroundJobs).where(eq(backgroundJobs.userId, testUserId));
-    await db.delete(users).where(eq(users.id, testUserId));
+    await db.delete(users).where(eq(users.id, testUserId)).catch(() => {});
     await fs.rm(testOutputDir, { recursive: true, force: true });
     await fs.rm(testSourceDir, { recursive: true, force: true });
     await pool.end();

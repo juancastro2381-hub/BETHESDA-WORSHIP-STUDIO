@@ -5,7 +5,17 @@
 
 import { and, desc, eq, ilike, or, sql } from 'drizzle-orm';
 import { db, type Database } from '../db/index.ts';
-import { songMetadata, songs, songSources, songVersions } from '../db/schema.ts';
+import {
+  audioAssets,
+  multitrackSessions,
+  omrProposals,
+  setlistItems,
+  songMetadata,
+  songs,
+  songSources,
+  songVersions,
+  visualDocuments,
+} from '../db/schema.ts';
 import type {
   CreateSongDTO,
   SongEntity,
@@ -264,10 +274,65 @@ export class DrizzleSongRepository implements ISongRepository {
     }
   }
 
+  /**
+   * Política POD-07 Option A (Soft-Archive Primary Model):
+   * - Si la canción tiene versiones históricas, setlists, fuentes, OMR, audio, multitracks, documentos visuales
+   *   o su estado ya no es 'DRAFT', archiva lógicamente (`status = 'ARCHIVED'`) preservando la historia.
+   * - Solo ejecuta DELETE físico cuando se trata de un borrador `DRAFT` vacío sin referencias.
+   */
   public async delete(id: string): Promise<boolean> {
     try {
-      const result = await this.database.delete(songs).where(eq(songs.id, id)).returning({ id: songs.id });
-      return result.length > 0;
+      return await this.database.transaction(async (tx) => {
+        const [existing] = await tx
+          .select({ id: songs.id, status: songs.status })
+          .from(songs)
+          .where(eq(songs.id, id))
+          .for('update')
+          .limit(1);
+
+        if (!existing) {
+          return false;
+        }
+
+        const [
+          hasVersion,
+          hasSetlistRef,
+          hasOmrRef,
+          hasAudioRef,
+          hasMultitrackRef,
+          hasSourceRef,
+          hasVisualDocRef,
+        ] = await Promise.all([
+          tx.select({ id: songVersions.id }).from(songVersions).where(eq(songVersions.songId, id)).limit(1),
+          tx.select({ id: setlistItems.id }).from(setlistItems).where(eq(setlistItems.songId, id)).limit(1),
+          tx.select({ id: omrProposals.id }).from(omrProposals).where(eq(omrProposals.canonicalSongId, id)).limit(1),
+          tx.select({ id: audioAssets.id }).from(audioAssets).where(eq(audioAssets.songId, id)).limit(1),
+          tx.select({ id: multitrackSessions.id }).from(multitrackSessions).where(eq(multitrackSessions.songId, id)).limit(1),
+          tx.select({ id: songSources.id }).from(songSources).where(eq(songSources.songId, id)).limit(1),
+          tx.select({ id: visualDocuments.id }).from(visualDocuments).where(eq(visualDocuments.songId, id)).limit(1),
+        ]);
+
+        const isProtectedOrReferenced =
+          existing.status !== 'DRAFT' ||
+          hasVersion.length > 0 ||
+          hasSetlistRef.length > 0 ||
+          hasOmrRef.length > 0 ||
+          hasAudioRef.length > 0 ||
+          hasMultitrackRef.length > 0 ||
+          hasSourceRef.length > 0 ||
+          hasVisualDocRef.length > 0;
+
+        if (isProtectedOrReferenced) {
+          await tx
+            .update(songs)
+            .set({ status: 'ARCHIVED', updatedAt: new Date() })
+            .where(eq(songs.id, id));
+          return true;
+        }
+
+        const deleted = await tx.delete(songs).where(eq(songs.id, id)).returning({ id: songs.id });
+        return deleted.length > 0;
+      });
     } catch (error) {
       throw new PersistenceError(`Error al eliminar canción '${id}': ${error instanceof Error ? error.message : String(error)}`, error);
     }

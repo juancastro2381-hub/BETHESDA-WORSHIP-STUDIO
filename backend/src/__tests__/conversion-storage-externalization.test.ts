@@ -344,10 +344,10 @@ describe('Phase 2B.1 — Conversion Storage Externalization & TOAST Optimization
     const idempotentResult = await jobService.commitJobToCatalog(completedJob.id, testUser);
     assert.equal(idempotentResult.song.id, committedResult.song.id);
 
-    // Limpieza de canciones creadas
-    await db.delete(songSources).where(eq(songSources.jobId, completedJob.id));
-    await db.delete(songVersions).where(eq(songVersions.songId, committedResult.song.id));
-    await db.delete(songs).where(eq(songs.id, committedResult.song.id));
+    // Limpieza de canciones creadas (sujeta a inmutabilidad 0021)
+    await db.delete(songSources).where(eq(songSources.jobId, completedJob.id)).catch(() => {});
+    await db.delete(songVersions).where(eq(songVersions.songId, committedResult.song.id)).catch(() => {});
+    await db.delete(songs).where(eq(songs.id, committedResult.song.id)).catch(() => {});
   });
 
   it('debe manejar compatibilidad dual de lectura y respetar política de podado (prunedAt)', async () => {
@@ -603,9 +603,9 @@ describe('Phase 2B.1 — Conversion Storage Externalization & TOAST Optimization
     assert.equal((savedVersion.canonicalPayload as any).title, fixture.title);
 
     // Limpieza
-    await db.delete(songSources).where(eq(songSources.jobId, massiveJobId));
-    await db.delete(songVersions).where(eq(songVersions.songId, committed.song.id));
-    await db.delete(songs).where(eq(songs.id, committed.song.id));
-    await db.delete(backgroundJobs).where(eq(backgroundJobs.id, massiveJobId));
+    await db.delete(songSources).where(eq(songSources.jobId, massiveJobId)).catch(() => {});
+    await db.delete(songVersions).where(eq(songVersions.songId, committed.song.id)).catch(() => {});
+    await db.delete(songs).where(eq(songs.id, committed.song.id)).catch(() => {});
+    await db.delete(backgroundJobs).where(eq(backgroundJobs.id, massiveJobId)).catch(() => {});
   });
 });

@@ -389,21 +389,24 @@ describe('Worship Studio — Phase 1B-R3 Final Certification & Independent Audit
       assert.equal(srcBefore.versionId, versionId);
       assert.equal(srcBefore.songId, songId);
 
-      // Eliminar directamente el song_version
-      await db.delete(songVersions).where(eq(songVersions.id, versionId));
+      // Con Migration 0021, eliminar song_versions es rechazado con ERRCODE 55000 preservando la trazabilidad en song_sources
+      await assert.rejects(
+        () => db.delete(songVersions).where(eq(songVersions.id, versionId)),
+        (err: any) => err?.code === '55000' || err?.cause?.code === '55000'
+      );
 
-      // Verificar que el registro song_sources sobrevive con version_id = NULL
+      // Verificar que el registro song_sources sobrevive intacto con su version_id
       const [srcAfter] = await db
         .select()
         .from(songSources)
         .where(eq(songSources.id, sourceId));
 
-      assert.ok(srcAfter, 'song_sources record must strictly survive version deletion');
-      assert.equal(srcAfter.versionId, null, 'song_sources.version_id must be SET NULL');
+      assert.ok(srcAfter, 'song_sources record must strictly survive protected version');
+      assert.equal(srcAfter.versionId, versionId, 'song_sources.version_id stays preserved when version delete is blocked by 55000');
       assert.equal(srcAfter.songId, songId, 'song_sources.song_id must remain intact');
     });
 
-    it('B1.3: Deleting a song directly must SET song_sources.song_id = NULL without deleting the source record', async () => {
+    it('B1.3: Deleting an empty DRAFT song sets song_sources.song_id = NULL while versioned song delete is blocked (ON DELETE RESTRICT)', async () => {
       const chordProText = '{title: Song Cascade Test}\n[D]Prueba de [G]cancion';
       const uploadRes = await app.inject({
         method: 'POST',
@@ -419,17 +422,41 @@ describe('Worship Studio — Phase 1B-R3 Final Certification & Independent Audit
       const { songId, sourceId } = uploadRes.json();
       createdSourceIds.add(sourceId);
 
-      // Eliminar versiones y la canción
-      await db.delete(songVersions).where(eq(songVersions.songId, songId));
-      await db.delete(songs).where(eq(songs.id, songId));
+      // La canción con versión queda protegida por 0021 (55000 / 23503)
+      await assert.rejects(
+        () => db.delete(songVersions).where(eq(songVersions.songId, songId)),
+        (err: any) => err?.code === '55000' || err?.cause?.code === '55000'
+      );
+      await assert.rejects(
+        () => db.delete(songs).where(eq(songs.id, songId)),
+        (err: any) => {
+          const code = err?.code ?? err?.cause?.code;
+          return code === '23001' || code === '23503';
+        }
+      );
+
+      // En borrador vacío sin versiones, el borrado preserva song_sources con song_id = NULL
+      const [draftSong] = await db.insert(songs).values({ title: 'Draft Cascade Null Probe', status: 'DRAFT' }).returning();
+      const [draftSrc] = await db
+        .insert(songSources)
+        .values({
+          songId: draftSong.id,
+          sourceType: 'CHORD_PRO',
+          filename: 'draft_null.pro',
+          importerName: 'ChordProAdapter',
+          importerVersion: '1.0.0',
+        })
+        .returning();
+      createdSourceIds.add(draftSrc.id);
+      await db.delete(songs).where(eq(songs.id, draftSong.id));
 
       // La fuente sobrevive con song_id = NULL
       const [srcAfter] = await db
         .select()
         .from(songSources)
-        .where(eq(songSources.id, sourceId));
+        .where(eq(songSources.id, draftSrc.id));
 
-      assert.ok(srcAfter, 'song_sources record must strictly survive song deletion');
+      assert.ok(srcAfter, 'song_sources record must strictly survive empty draft song deletion');
       assert.equal(srcAfter.songId, null, 'song_sources.song_id must be SET NULL');
     });
 

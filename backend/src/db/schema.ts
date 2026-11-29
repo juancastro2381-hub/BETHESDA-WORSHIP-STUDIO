@@ -16,7 +16,9 @@
  */
 
 import {
+  type AnyPgColumn,
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -25,6 +27,7 @@ import {
   real,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
   varchar,
@@ -150,6 +153,7 @@ export const users = pgTable(
   },
   (table) => [
     uniqueIndex('idx_users_email_unique').on(table.email),
+    uniqueIndex('idx_users_email_lower_unique').on(sql`LOWER(${table.email})`),
     index('idx_users_role').on(table.role),
     index('idx_users_status').on(table.accountStatus),
   ]
@@ -238,7 +242,7 @@ export const auditLogs = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     eventType: varchar('event_type', { length: 64 }).notNull(),
-    userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'restrict' }),
     resource: varchar('resource', { length: 128 }),
     ipAddress: varchar('ip_address', { length: 45 }),
     userAgent: text('user_agent'),
@@ -253,7 +257,7 @@ export const auditLogs = pgTable(
 );
 
 // ============================================================================
-// ENTIDADES MUSICALES (FASE 2A CON ATRIBUCIÓN FASE 2B)
+// ENTIDADES MUSICALES (FASE 2A CON ATRIBUCIÓN FASE 2B & HARDENING 0021)
 // ============================================================================
 
 /**
@@ -271,7 +275,9 @@ export const songs = pgTable(
     defaultBpm: integer('default_bpm'),
     timeSignature: varchar('time_signature', { length: 16 }),
     status: varchar('status', { length: 32 }).notNull().default('DRAFT'), // 'DRAFT' | 'APPROVED' | 'ARCHIVED'
-    currentVersionId: uuid('current_version_id'),
+    currentVersionId: uuid('current_version_id').references((): AnyPgColumn => songVersions.id, {
+      onDelete: 'set null',
+    }),
     createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
     updatedByUserId: uuid('updated_by_user_id').references(() => users.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -283,6 +289,7 @@ export const songs = pgTable(
     index('idx_songs_status').on(table.status),
     index('idx_songs_default_key').on(table.defaultKey),
     index('idx_songs_created_by').on(table.createdByUserId),
+    check('songs_status_check', sql`${table.status} IN ('DRAFT', 'APPROVED', 'ARCHIVED')`),
   ]
 );
 
@@ -297,7 +304,7 @@ export const songVersions = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     songId: uuid('song_id')
       .notNull()
-      .references(() => songs.id, { onDelete: 'cascade' }),
+      .references(() => songs.id, { onDelete: 'restrict' }),
     versionNumber: integer('version_number').notNull(),
     name: varchar('name', { length: 255 }).notNull().default('Principal'),
     description: text('description'),
@@ -313,6 +320,9 @@ export const songVersions = pgTable(
   (table) => [
     index('idx_song_versions_song_id').on(table.songId),
     uniqueIndex('idx_song_versions_song_version').on(table.songId, table.versionNumber),
+    uniqueIndex('idx_song_versions_single_current')
+      .on(table.songId)
+      .where(sql`${table.isCurrent} = true`),
     index('idx_song_versions_created_by').on(table.createdByUserId),
   ]
 );
@@ -345,8 +355,9 @@ export const songSources = pgTable(
     index('idx_song_sources_version_id').on(table.versionId),
     index('idx_song_sources_user_id').on(table.userId),
     index('idx_song_sources_checksum').on(table.checksumSha256),
-    index('idx_song_sources_job_id').on(table.jobId),
-    uniqueIndex('idx_song_sources_job_id_unique').on(table.jobId),
+    uniqueIndex('idx_song_sources_job_id_unique')
+      .on(table.jobId)
+      .where(sql`${table.jobId} IS NOT NULL`),
   ]
 );
 
@@ -369,6 +380,35 @@ export const songMetadata = pgTable(
   },
   (table) => [
     index('idx_song_metadata_song_id').on(table.songId),
+    uniqueIndex('idx_song_metadata_song_id_unique').on(table.songId),
+  ]
+);
+
+/**
+ * Tabla: visual_documents
+ * Registro persistente en PostgreSQL de documentos visuales subidos (PDF, PNG, JPEG, TIFF, WEBP)
+ * para propiedad, prevención IDOR y trazabilidad (Migration 0021 - POD-02 A).
+ */
+export const visualDocuments = pgTable(
+  'visual_documents',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    storageKey: varchar('storage_key', { length: 512 }).notNull().unique(),
+    filename: varchar('filename', { length: 255 }).notNull(),
+    mimeType: varchar('mime_type', { length: 100 }).notNull(),
+    fileSizeBytes: integer('file_size_bytes').notNull(),
+    checksumSha256: varchar('checksum_sha256', { length: 64 }).notNull(),
+    detectedFormat: varchar('detected_format', { length: 32 }).notNull(),
+    pageCount: integer('page_count'),
+    uploadedByUserId: uuid('uploaded_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    songId: uuid('song_id').references(() => songs.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_visual_documents_uploaded_by').on(table.uploadedByUserId),
+    index('idx_visual_documents_song_id').on(table.songId),
+    index('idx_visual_documents_checksum').on(table.checksumSha256),
   ]
 );
 
@@ -472,6 +512,11 @@ export const setlistItems = pgTable(
     index('idx_setlist_items_setlist_id').on(table.setlistId),
     index('idx_setlist_items_sequence').on(table.setlistId, table.sequenceOrder),
     index('idx_setlist_items_song_id').on(table.songId),
+    unique('uq_setlist_items_setlist_sequence').on(table.setlistId, table.sequenceOrder),
+    check(
+      'setlist_items_type_song_check',
+      sql`(${table.itemType} = 'SONG' AND ${table.songId} IS NOT NULL) OR (${table.itemType} = 'SERVICE_MOMENT' AND ${table.songId} IS NULL)`
+    ),
   ]
 );
 
@@ -866,7 +911,9 @@ export const backgroundJobs = pgTable(
     index('idx_background_jobs_created_at').on(table.createdAt),
     index('idx_background_jobs_lease_expires').on(table.leaseExpiresAt),
     index('idx_background_jobs_lease_token').on(table.leaseToken),
-    uniqueIndex('idx_background_jobs_committed_song_id').on(table.committedSongId),
+    uniqueIndex('idx_background_jobs_committed_song_id')
+      .on(table.committedSongId)
+      .where(sql`${table.committedSongId} IS NOT NULL`),
     index('idx_background_jobs_output_storage_key').on(table.outputStorageKey),
     index('idx_background_jobs_output_checksum').on(table.outputChecksumSha256),
     index('idx_background_jobs_pruned_at').on(table.prunedAt),
@@ -909,7 +956,6 @@ export const casDeletionIntents = pgTable(
   },
   (table) => [
     index('idx_cas_deletion_intents_state').on(table.state),
-    index('idx_cas_deletion_intents_key').on(table.storageKey),
     index('idx_cas_deletion_intents_canonical_key').on(table.canonicalKey),
   ]
 );
@@ -1066,6 +1112,8 @@ export const omrAuditHistoryRelations = relations(omrAuditHistory, ({ one }) => 
 // TIPOS INFERIDOS DRIZZLE ORM (FASE 1A — INFRAESTRUCTURA Y OMR)
 // ============================================================================
 
+export type VisualDocumentRow = typeof visualDocuments.$inferSelect;
+export type NewVisualDocumentRow = typeof visualDocuments.$inferInsert;
 export type BackgroundJobRow = typeof backgroundJobs.$inferSelect;
 export type NewBackgroundJobRow = typeof backgroundJobs.$inferInsert;
 export type OmrProposalRow = typeof omrProposals.$inferSelect;

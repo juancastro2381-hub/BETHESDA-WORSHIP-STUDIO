@@ -572,18 +572,45 @@ describe('Worship Studio — Phase 1B-R2 Final Integrity Remediation Suite', () 
         .where(eq(songSources.id, sourceId));
       assert.equal(sourceBefore.songId, songId);
 
-      // Eliminar la canción
-      await db.delete(songVersions).where(eq(songVersions.songId, songId));
-      await db.delete(songs).where(eq(songs.id, songId));
+      // Intentar eliminar directamente versión o canción referenciada es rechazado por inmutabilidad (55000) / ON DELETE RESTRICT (23503) en 0021
+      await assert.rejects(
+        () => db.delete(songVersions).where(eq(songVersions.songId, songId)),
+        (err: any) => err?.code === '55000' || err?.cause?.code === '55000'
+      );
+      await assert.rejects(
+        () => db.delete(songs).where(eq(songs.id, songId)),
+        (err: any) => {
+          const code = err?.code ?? err?.cause?.code;
+          return code === '23001' || code === '23503';
+        }
+      );
 
-      // La fuente NO DEBE haber sido borrada en cascada; song_id debe ser NULL
+      // En DRAFT vacío sin versiones, eliminar la canción preserva song_sources con song_id = NULL (ON DELETE SET NULL)
+      const [draftSong] = await db.insert(songs).values({ title: 'Empty Draft Retention', status: 'DRAFT' }).returning();
+      const [draftSource] = await db
+        .insert(songSources)
+        .values({
+          songId: draftSong.id,
+          sourceType: 'CHORD_PRO',
+          filename: 'draft.pro',
+          importerName: 'ChordProAdapter',
+          importerVersion: '1.0.0',
+        })
+        .returning();
+      createdSourceIds.add(draftSource.id);
+      await db.delete(songs).where(eq(songs.id, draftSong.id));
+      const [draftSourceAfter] = await db.select().from(songSources).where(eq(songSources.id, draftSource.id));
+      assert.ok(draftSourceAfter, 'song_sources record must survive empty draft song deletion');
+      assert.equal(draftSourceAfter.songId, null, 'Foreign key song_id must be SET NULL upon empty draft deletion');
+
+      // La fuente de la canción versionada también permanece íntegra y accesible
       const [sourceAfter] = await db
         .select()
         .from(songSources)
         .where(eq(songSources.id, sourceId));
 
-      assert.ok(sourceAfter, 'song_sources record must survive parent song deletion');
-      assert.equal(sourceAfter.songId, null, 'Foreign key song_id must be SET NULL upon song deletion');
+      assert.ok(sourceAfter, 'song_sources record must remain preserved');
+      assert.equal(sourceAfter.songId, songId, 'Foreign key song_id stays linked while canonical song is protected by ON DELETE RESTRICT');
 
       // El archivo físico debe permanecer accesible
       const downloadRes = await app.inject({

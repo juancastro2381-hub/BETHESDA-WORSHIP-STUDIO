@@ -18,6 +18,7 @@ import { DrizzleUserRepository } from '../repositories/user-repository.ts';
 import { JwtTokenService } from '../application/token-service.ts';
 import { env } from '../config/env.ts';
 import type { UserEntity, UserRole } from '../domain/auth-types.ts';
+import { PG_FK_RESTRICT_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 
 describe('Phase 2C — Worship Services, Setlist Duplication/Templates & Per-Entry Musical Configuration', () => {
   let app: FastifyInstance;
@@ -72,9 +73,10 @@ describe('Phase 2C — Worship Services, Setlist Duplication/Templates & Per-Ent
     }
     await pool.query('DELETE FROM setlists WHERE title LIKE $1', [`${PREFIX}%`]);
     if (createdUserIds.size > 0) {
-      await pool.query('DELETE FROM users WHERE id = ANY($1)', [[...createdUserIds]]).catch((err: any) => {
-        if (err?.code !== '23001' && err?.code !== '23503') throw err;
-      });
+      await ignoreExpectedPgError(
+        pool.query('DELETE FROM users WHERE id = ANY($1)', [[...createdUserIds]]),
+        PG_FK_RESTRICT_CODES
+      );
     }
     await app.close();
   });

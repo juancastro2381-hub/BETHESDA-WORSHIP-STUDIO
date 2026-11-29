@@ -33,6 +33,7 @@ import { DrizzleSongVersionRepository } from '../repositories/version-repository
 import { ConversionJobService } from '../application/conversion-job-service.ts';
 import { createReferenceSongFixture } from '../../../frontend/src/core/canonical-model/fixtures/reference-song.ts';
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';
+import { PG_FK_RESTRICT_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 
 describe('Phase 2B.1 — CAS Object Lifecycle Concurrency & Hardening Suite', () => {
   const testOutputDir = path.resolve(process.cwd(), 'storage', 'test-concurrency-outputs');
@@ -68,9 +69,8 @@ describe('Phase 2B.1 — CAS Object Lifecycle Concurrency & Hardening Suite', ()
 
   after(async () => {
     await db.delete(casDeletionIntents);
-    await db.delete(auditLogs).where(eq(auditLogs.userId, testUserId)).catch(() => {});
     await db.delete(backgroundJobs).where(eq(backgroundJobs.userId, testUserId));
-    await db.delete(users).where(eq(users.id, testUserId)).catch(() => {});
+    await ignoreExpectedPgError(db.delete(users).where(eq(users.id, testUserId)), PG_FK_RESTRICT_CODES);
     await fs.rm(testOutputDir, { recursive: true, force: true });
     await pool.end();
   });
@@ -993,7 +993,6 @@ describe('Phase 2B.1 — CAS Object Lifecycle Concurrency & Hardening Suite', ()
       assert.equal(auditEntries.length, 1, 'Debe persistirse exactamente UN evento de auditoría en audit_logs');
     } finally {
       await db.delete(casDeletionIntents).where(eq(casDeletionIntents.storageKey, key));
-      await db.delete(auditLogs).where(eq(auditLogs.resource, `storage/${key}`)).catch(() => {});
     }
   });
 
@@ -1237,7 +1236,6 @@ describe('Phase 2B.1 — CAS Object Lifecycle Concurrency & Hardening Suite', ()
     } finally {
       // 7. Clean up test records safely in a finally block
       await db.delete(casDeletionIntents).where(eq(casDeletionIntents.storageKey, key));
-      await db.delete(auditLogs).where(eq(auditLogs.resource, `storage/${key}`)).catch(() => {});
     }
   });
 });

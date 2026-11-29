@@ -28,6 +28,7 @@ import type { UserEntity } from '../domain/auth-types.ts';
 import type { SongEntity } from '../domain/types.ts';
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';
 import { createReferenceSongFixture } from '../../../frontend/src/core/canonical-model/fixtures/reference-song.ts';
+import { PG_FK_RESTRICT_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 
 describe('Workstream A — Audio Infrastructure, Download & Range Streaming Suite', () => {
   let app: FastifyInstance;
@@ -113,12 +114,12 @@ describe('Workstream A — Audio Infrastructure, Download & Range Streaming Suit
   after(async () => {
     if (createdSongIds.size > 0) {
       const sIds = Array.from(createdSongIds);
-      await pool.query('DELETE FROM songs WHERE id = ANY($1)', [sIds]).catch(() => {});
+      await ignoreExpectedPgError(pool.query('DELETE FROM songs WHERE id = ANY($1)', [sIds]), PG_FK_RESTRICT_CODES);
     }
 
     if (createdUserIds.size > 0) {
       const uIds = Array.from(createdUserIds);
-      await pool.query('DELETE FROM users WHERE id = ANY($1)', [uIds]).catch(() => {});
+      await ignoreExpectedPgError(pool.query('DELETE FROM users WHERE id = ANY($1)', [uIds]), PG_FK_RESTRICT_CODES);
     }
 
     await app.close();

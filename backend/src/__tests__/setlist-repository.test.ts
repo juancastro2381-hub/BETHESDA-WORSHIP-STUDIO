@@ -12,6 +12,7 @@ import { runMigrations } from '../db/migrate.ts';
 import { setlists, songs, users } from '../db/schema.ts';
 import { DrizzleSetlistRepository } from '../repositories/setlist-repository.ts';
 import { NotFoundError, ValidationError } from '../domain/errors.ts';
+import { PG_FK_RESTRICT_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 
 describe('Phase 2C — WS3: DrizzleSetlistRepository and SQL Transactions', () => {
   const repository = new DrizzleSetlistRepository(db);
@@ -102,10 +103,16 @@ describe('Phase 2C — WS3: DrizzleSetlistRepository and SQL Transactions', () =
     assert.ok(userStillExists, 'El usuario base referenciado debe mantenerse intacto.');
 
     if (createdFallbackSongId) {
-      await db.delete(songs).where(sql`${songs.id} = ${createdFallbackSongId}`).catch(() => {});
+      await ignoreExpectedPgError(
+        db.delete(songs).where(sql`${songs.id} = ${createdFallbackSongId}`),
+        PG_FK_RESTRICT_CODES
+      );
     }
     if (createdFallbackUserId) {
-      await db.delete(users).where(sql`${users.id} = ${createdFallbackUserId}`).catch(() => {});
+      await ignoreExpectedPgError(
+        db.delete(users).where(sql`${users.id} = ${createdFallbackUserId}`),
+        PG_FK_RESTRICT_CODES
+      );
     }
     await pool.end();
   });

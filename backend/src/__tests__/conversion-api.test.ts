@@ -12,6 +12,7 @@ import { DrizzleUserRepository } from '../repositories/user-repository.ts';
 import { env } from '../config/env.ts';
 import { pool } from '../db/index.ts';
 import { runMigrations } from '../db/migrate.ts';
+import { PG_FK_RESTRICT_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 
 describe('Phase 2A — Musical Conversion Center API Suite', () => {
   let app: FastifyInstance;
@@ -59,7 +60,7 @@ describe('Phase 2A — Musical Conversion Center API Suite', () => {
   after(async () => {
     await app.close();
     if (testUserId) {
-      await pool.query('DELETE FROM users WHERE id = $1', [testUserId]).catch(() => {});
+      await ignoreExpectedPgError(pool.query('DELETE FROM users WHERE id = $1', [testUserId]), PG_FK_RESTRICT_CODES);
     }
     await pool.end();
   });

@@ -15,6 +15,7 @@ import { DrizzleUserRepository } from '../repositories/user-repository.ts';
 import { JwtTokenService } from '../application/token-service.ts';
 import { env } from '../config/env.ts';
 import type { UserEntity } from '../domain/auth-types.ts';
+import { PG_FK_RESTRICT_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 
 describe('Phase 2A / Post-Doc Remediation — Song Catalog RBAC & Fastify HTTP API (/api/v1/songs)', () => {
   let app: FastifyInstance;
@@ -108,10 +109,10 @@ describe('Phase 2A / Post-Doc Remediation — Song Catalog RBAC & Fastify HTTP A
       await app.close();
     }
     if (createdSongIds.length > 0) {
-      await pool.query('DELETE FROM songs WHERE id = ANY($1)', [createdSongIds]).catch(() => {});
+      await ignoreExpectedPgError(pool.query('DELETE FROM songs WHERE id = ANY($1)', [createdSongIds]), PG_FK_RESTRICT_CODES);
     }
     if (createdUserIds.length > 0) {
-      await pool.query('DELETE FROM users WHERE id = ANY($1)', [createdUserIds]).catch(() => {});
+      await ignoreExpectedPgError(pool.query('DELETE FROM users WHERE id = ANY($1)', [createdUserIds]), PG_FK_RESTRICT_CODES);
     }
     await pool.end();
   });

@@ -24,6 +24,7 @@ import { TempoEvent, TempoMap } from '../../../frontend/src/core/canonical-model
 import { TimeSignature } from '../../../frontend/src/core/canonical-model/time-signature.ts';
 import { Timeline } from '../../../frontend/src/core/canonical-model/timeline.ts';
 import { Chord } from '../../../frontend/src/core/music-theory/chord.ts';
+import { PG_FK_RESTRICT_CODES, PG_USER_TEARDOWN_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 
 function buildMinimalValidMidiBase64(): string {
   // Cabecera SMF 0 (480 TPQN) + 1 pista con Tempo 120 BPM y nota C4 (MIDI 60) duración 480 ticks
@@ -135,9 +136,6 @@ describe('Musical Content Completion & Intelligent Stand Format Enablement API',
         const p = path.resolve(process.cwd(), 'storage/sources', path.basename(key));
         if (fs.existsSync(p)) fs.unlinkSync(p);
       }
-      if (createdProposalIds.length > 0) {
-        await pool.query('DELETE FROM audit_logs WHERE resource = ANY($1::text[])', [createdProposalIds]).catch(() => {});
-      }
       if (createdSongIds.length > 0) {
         const srcRows = await pool.query<{ storage_path: string | null }>(
           'SELECT storage_path FROM song_sources WHERE song_id = ANY($1::uuid[])',
@@ -149,15 +147,24 @@ describe('Musical Content Completion & Intelligent Stand Format Enablement API',
             if (fs.existsSync(p)) fs.unlinkSync(p);
           }
         }
-        await pool.query(
-          "DELETE FROM omr_proposals WHERE raw_payload->>'songId' = ANY($1::text[])",
-          [createdSongIds]
-        ).catch(() => {});
-        await pool.query('DELETE FROM song_sources WHERE song_id = ANY($1::uuid[])', [createdSongIds]).catch(() => {});
-        await pool.query('DELETE FROM songs WHERE id = ANY($1::uuid[])', [createdSongIds]).catch(() => {});
+        await ignoreExpectedPgError(
+          pool.query(
+            "DELETE FROM omr_proposals WHERE raw_payload->>'songId' = ANY($1::text[])",
+            [createdSongIds]
+          ),
+          PG_FK_RESTRICT_CODES
+        );
+        await pool.query('DELETE FROM song_sources WHERE song_id = ANY($1::uuid[])', [createdSongIds]);
+        await ignoreExpectedPgError(
+          pool.query('DELETE FROM songs WHERE id = ANY($1::uuid[])', [createdSongIds]),
+          PG_FK_RESTRICT_CODES
+        );
       }
       if (createdUserIds.length > 0) {
-        await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [createdUserIds]).catch(() => {});
+        await ignoreExpectedPgError(
+          pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [createdUserIds]),
+          PG_USER_TEARDOWN_CODES
+        );
       }
     } finally {
       await app.close();

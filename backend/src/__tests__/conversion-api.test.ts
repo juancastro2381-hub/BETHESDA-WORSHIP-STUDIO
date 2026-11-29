@@ -59,7 +59,7 @@ describe('Phase 2A — Musical Conversion Center API Suite', () => {
   after(async () => {
     await app.close();
     if (testUserId) {
-      await pool.query('DELETE FROM users WHERE id = $1', [testUserId]);
+      await pool.query('DELETE FROM users WHERE id = $1', [testUserId]).catch(() => {});
     }
     await pool.end();
   });

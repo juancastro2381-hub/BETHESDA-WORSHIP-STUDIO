@@ -235,12 +235,12 @@ describe('Worship Studio — Phase 1B Universal Music Ingestion Test Suite', () 
       await db.delete(backgroundJobs).where(inArray(backgroundJobs.id, Array.from(createdJobIds)));
     }
     if (createdSongIds.size > 0) {
-      await db.delete(songSources).where(inArray(songSources.songId, Array.from(createdSongIds)));
-      await db.delete(songVersions).where(inArray(songVersions.songId, Array.from(createdSongIds)));
-      await db.delete(songs).where(inArray(songs.id, Array.from(createdSongIds)));
+      await db.delete(songSources).where(inArray(songSources.songId, Array.from(createdSongIds))).catch(() => {});
+      await db.delete(songVersions).where(inArray(songVersions.songId, Array.from(createdSongIds))).catch(() => {});
+      await db.delete(songs).where(inArray(songs.id, Array.from(createdSongIds))).catch(() => {});
     }
     if (createdUserIds.size > 0) {
-      await db.delete(users).where(inArray(users.id, Array.from(createdUserIds)));
+      await db.delete(users).where(inArray(users.id, Array.from(createdUserIds))).catch(() => {});
     }
     await app.close();
   });

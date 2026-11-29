@@ -136,7 +136,7 @@ describe('Musical Content Completion & Intelligent Stand Format Enablement API',
         if (fs.existsSync(p)) fs.unlinkSync(p);
       }
       if (createdProposalIds.length > 0) {
-        await pool.query('DELETE FROM audit_logs WHERE resource = ANY($1::text[])', [createdProposalIds]);
+        await pool.query('DELETE FROM audit_logs WHERE resource = ANY($1::text[])', [createdProposalIds]).catch(() => {});
       }
       if (createdSongIds.length > 0) {
         const srcRows = await pool.query<{ storage_path: string | null }>(
@@ -152,12 +152,12 @@ describe('Musical Content Completion & Intelligent Stand Format Enablement API',
         await pool.query(
           "DELETE FROM omr_proposals WHERE raw_payload->>'songId' = ANY($1::text[])",
           [createdSongIds]
-        );
-        await pool.query('DELETE FROM song_sources WHERE song_id = ANY($1::uuid[])', [createdSongIds]);
-        await pool.query('DELETE FROM songs WHERE id = ANY($1::uuid[])', [createdSongIds]);
+        ).catch(() => {});
+        await pool.query('DELETE FROM song_sources WHERE song_id = ANY($1::uuid[])', [createdSongIds]).catch(() => {});
+        await pool.query('DELETE FROM songs WHERE id = ANY($1::uuid[])', [createdSongIds]).catch(() => {});
       }
       if (createdUserIds.length > 0) {
-        await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [createdUserIds]);
+        await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [createdUserIds]).catch(() => {});
       }
     } finally {
       await app.close();

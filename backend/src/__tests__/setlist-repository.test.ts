@@ -102,10 +102,10 @@ describe('Phase 2C — WS3: DrizzleSetlistRepository and SQL Transactions', () =
     assert.ok(userStillExists, 'El usuario base referenciado debe mantenerse intacto.');
 
     if (createdFallbackSongId) {
-      await db.delete(songs).where(sql`${songs.id} = ${createdFallbackSongId}`);
+      await db.delete(songs).where(sql`${songs.id} = ${createdFallbackSongId}`).catch(() => {});
     }
     if (createdFallbackUserId) {
-      await db.delete(users).where(sql`${users.id} = ${createdFallbackUserId}`);
+      await db.delete(users).where(sql`${users.id} = ${createdFallbackUserId}`).catch(() => {});
     }
     await pool.end();
   });

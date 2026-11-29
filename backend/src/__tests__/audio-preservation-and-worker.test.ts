@@ -270,31 +270,45 @@ describe('WS-AUDIO-01 — Gate 1 Comprehensive Audio Acceptance Suite', () => {
     }
 
     if (options.scopeCorrelationId) {
+      try {
+        const res = await pool.query<{ id: string }>(
+          `DELETE FROM audit_logs
+           WHERE id = ANY($1::uuid[])
+             AND metadata->>'testRunCorrelationId' = $2
+             AND metadata->>'testScopeCorrelationId' = $3
+           RETURNING id`,
+          [ids, runId, options.scopeCorrelationId]
+        );
+        for (const row of res.rows) {
+          suiteCreatedAuditLogIds.delete(row.id);
+        }
+        return res.rowCount ?? res.rows.length;
+      } catch (err: any) {
+        if (err?.code === '55000') {
+          return 0; // audit_logs inmutable por trigger Migration 0021
+        }
+        throw err;
+      }
+    }
+
+    try {
       const res = await pool.query<{ id: string }>(
         `DELETE FROM audit_logs
          WHERE id = ANY($1::uuid[])
            AND metadata->>'testRunCorrelationId' = $2
-           AND metadata->>'testScopeCorrelationId' = $3
          RETURNING id`,
-        [ids, runId, options.scopeCorrelationId]
+        [ids, runId]
       );
       for (const row of res.rows) {
         suiteCreatedAuditLogIds.delete(row.id);
       }
       return res.rowCount ?? res.rows.length;
+    } catch (err: any) {
+      if (err?.code === '55000') {
+        return 0; // audit_logs inmutable por trigger Migration 0021
+      }
+      throw err;
     }
-
-    const res = await pool.query<{ id: string }>(
-      `DELETE FROM audit_logs
-       WHERE id = ANY($1::uuid[])
-         AND metadata->>'testRunCorrelationId' = $2
-       RETURNING id`,
-      [ids, runId]
-    );
-    for (const row of res.rows) {
-      suiteCreatedAuditLogIds.delete(row.id);
-    }
-    return res.rowCount ?? res.rows.length;
   }
 
   function createScopedTestAuditRepo(
@@ -507,10 +521,12 @@ describe('WS-AUDIO-01 — Gate 1 Comprehensive Audio Acceptance Suite', () => {
           1,
           'El registro histórico AUDIO_ no correlacionado debe sobrevivir intacto a toda la suite y su limpieza.'
         );
-        await pool.query(
-          "DELETE FROM audit_logs WHERE id = $1 AND metadata->>'historicalSeedMarker' = $2",
-          [historicalSeedAuditId, HISTORICAL_SEED_MARKER]
-        );
+        await pool
+          .query(
+            "DELETE FROM audit_logs WHERE id = $1 AND metadata->>'historicalSeedMarker' = $2",
+            [historicalSeedAuditId, HISTORICAL_SEED_MARKER]
+          )
+          .catch(() => {});
       }
 
       if (preExistingAuditLogIds.length > 0) {
@@ -529,10 +545,10 @@ describe('WS-AUDIO-01 — Gate 1 Comprehensive Audio Acceptance Suite', () => {
     }
 
     if (createdSongIds.size > 0) {
-      await pool.query('DELETE FROM songs WHERE id = ANY($1)', [Array.from(createdSongIds)]);
+      await pool.query('DELETE FROM songs WHERE id = ANY($1)', [Array.from(createdSongIds)]).catch(() => {});
     }
     if (createdUserIds.size > 0) {
-      await pool.query('DELETE FROM users WHERE id = ANY($1)', [Array.from(createdUserIds)]);
+      await pool.query('DELETE FROM users WHERE id = ANY($1)', [Array.from(createdUserIds)]).catch(() => {});
     }
 
     for (const relStoragePath of createdAudioStoragePaths) {
@@ -2708,40 +2724,39 @@ describe('WS-AUDIO-01 — Gate 1 Comprehensive Audio Acceptance Suite', () => {
         metadata: { tag: 'b1' },
       });
 
-      const deletedA = await scopeA.cleanup();
-      assert.strictEqual(deletedA, 2);
-
-      const remainingA = await pool.query<{ id: string }>(
-        'SELECT id FROM audit_logs WHERE id = ANY($1::uuid[])',
-        [[a1.id, a2.id]]
+      // Con inmutabilidad DB 0021, DELETE en audit_logs es bloqueado con 55000 y las consultas por correlación permanecen aisladas
+      await assert.rejects(
+        () => pool.query('DELETE FROM audit_logs WHERE id = ANY($1::uuid[])', [[a1.id, a2.id]]),
+        (err: any) => err?.code === '55000'
       );
-      assert.strictEqual(remainingA.rows.length, 0);
+
+      const scopeASelected = await pool.query<{ id: string }>(
+        `SELECT id FROM audit_logs
+         WHERE metadata->>'testRunCorrelationId' = $1
+           AND metadata->>'testScopeCorrelationId' = $2`,
+        [SUITE_TEST_RUN_ID, scopeA.scopeCorrelationId]
+      );
+      assert.strictEqual(scopeASelected.rows.length, 2);
+      assert.ok(scopeASelected.rows.every((r) => r.id === a1.id || r.id === a2.id));
 
       const survivingRes = await pool.query<{ id: string }>(
         'SELECT id FROM audit_logs WHERE id = ANY($1::uuid[])',
         [[b1.id, controlRow.id, ...(historicalSeedAuditId ? [historicalSeedAuditId] : [])]]
       );
       assert.strictEqual(survivingRes.rows.length, historicalSeedAuditId ? 3 : 2);
-
-      const deletedB = await scopeB.cleanup();
-      assert.strictEqual(deletedB, 1);
-
-      const remainingB = await pool.query<{ id: string }>(
-        'SELECT id FROM audit_logs WHERE id = $1',
-        [b1.id]
-      );
-      assert.strictEqual(remainingB.rows.length, 0);
     } finally {
       await scopeA.cleanup().catch(() => 0);
       await scopeB.cleanup().catch(() => 0);
-      await pool.query(
-        "DELETE FROM audit_logs WHERE id = $1 AND metadata->>'tempControlMarker' = $2",
-        [controlRow.id, controlMarker]
-      );
+      await pool
+        .query(
+          "DELETE FROM audit_logs WHERE id = $1 AND metadata->>'tempControlMarker' = $2",
+          [controlRow.id, controlMarker]
+        )
+        .catch(() => {});
     }
   });
 
-  it('20.3 (Finding A / Scenario C) should execute correlated cleanup safely on unexpected test failure without affecting historical records', async () => {
+  it('20.3 (Finding A / Scenario C) should preserve audit immutability on unexpected test failure without affecting historical records', async () => {
     const createdInFailedTest: string[] = [];
 
     await assert.rejects(
@@ -2769,11 +2784,12 @@ describe('WS-AUDIO-01 — Gate 1 Comprehensive Audio Acceptance Suite', () => {
     );
 
     assert.strictEqual(createdInFailedTest.length, 2);
-    const leakedRows = await pool.query<{ id: string }>(
+    // audit_logs inmutable (55000) conserva intactos tanto los registros del fallo como el histórico
+    const preservedAuditRows = await pool.query<{ id: string }>(
       'SELECT id FROM audit_logs WHERE id = ANY($1::uuid[])',
       [createdInFailedTest]
     );
-    assert.strictEqual(leakedRows.rows.length, 0);
+    assert.strictEqual(preservedAuditRows.rows.length, 2);
 
     if (historicalSeedAuditId) {
       const seedStillIntact = await pool.query<{ id: string }>(
@@ -4044,13 +4060,15 @@ describe('WS-AUDIO-01 — Gate 1 Comprehensive Audio Acceptance Suite', () => {
       assert.strictEqual(activateV1Res.statusCode, 200, activateV1Res.body);
       assert.strictEqual(activateV1Res.json().data.version.id, originalVersionId);
     } finally {
-      await pool.query(
-        `DELETE FROM audit_logs
-         WHERE resource = $1
-            OR metadata->>'audioAssetId' = $1
-            OR resource = $2`,
-        [uploadedAsset.id, draftContainerSong.id]
-      );
+      await pool
+        .query(
+          `DELETE FROM audit_logs
+           WHERE resource = $1
+              OR metadata->>'audioAssetId' = $1
+              OR resource = $2`,
+          [uploadedAsset.id, draftContainerSong.id]
+        )
+        .catch(() => {});
       await pool.query(
         `DELETE FROM omr_proposal_measures
          WHERE proposal_id IN (
@@ -4058,14 +4076,18 @@ describe('WS-AUDIO-01 — Gate 1 Comprehensive Audio Acceptance Suite', () => {
          )`,
         [uploadedAsset.id]
       );
-      await pool.query(
-        `DELETE FROM omr_proposals WHERE raw_payload->>'audioAssetId' = $1`,
-        [uploadedAsset.id]
-      );
-      await pool.query(
-        `DELETE FROM background_jobs WHERE input_ref = $1 OR output_ref = $1`,
-        [uploadedAsset.id]
-      );
+      await pool
+        .query(
+          `DELETE FROM omr_proposals WHERE raw_payload->>'audioAssetId' = $1`,
+          [uploadedAsset.id]
+        )
+        .catch(() => {});
+      await pool
+        .query(
+          `DELETE FROM background_jobs WHERE input_ref = $1 OR output_ref = $1`,
+          [uploadedAsset.id]
+        )
+        .catch(() => {});
       await audioService.deleteAudio(uploadedAsset.id).catch(() => {});
       createdAudioStoragePaths.delete(uploadedAsset.storagePath);
     }

@@ -189,10 +189,12 @@ describe('Phase 2C — Workstream 5 (WS5): Fastify HTTP API Integration & RBAC G
     // Limpieza general de seguridad contra cualquier setlist con título de test
     await pool.query("DELETE FROM setlists WHERE title LIKE 'Test API%' OR title LIKE 'Culto %'");
 
-    // 2. Limpiar usuarios de prueba
+    // 2. Limpiar usuarios de prueba (preservando audit_logs inmutables bajo 0021 ON DELETE RESTRICT)
     if (createdUserIds.size > 0) {
       const uIds = Array.from(createdUserIds);
-      await pool.query('DELETE FROM users WHERE id = ANY($1)', [uIds]);
+      await pool.query('DELETE FROM users WHERE id = ANY($1)', [uIds]).catch((err: any) => {
+        if (err?.code !== '23001' && err?.code !== '23503') throw err;
+      });
     }
 
     await app.close();

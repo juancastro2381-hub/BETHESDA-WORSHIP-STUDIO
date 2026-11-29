@@ -148,6 +148,13 @@
       "when": 1794476002000,
       "tag": "0019_cas_deletion_retained_state",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1794476003000,
+      "tag": "0021_hardening_constraints_and_immutability",
+      "breakpoints": true
     }
   ]
 }

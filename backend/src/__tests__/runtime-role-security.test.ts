@@ -3,8 +3,8 @@
  * @description Pruebas unitarias y adversariales en PostgreSQL para REM-01:
  * - Protección NF-01 en resolveMigrationDatabaseUrl()
  * - Verificación de arranque assertNonSuperuserRuntimeRole() en server.ts y db/index.ts
- * - Mínimo privilegio en las 21 tablas aplicativas + esquema pgboss mediante provision_app_runtime_role.sql
- * - Bloqueo efectivo de DDL no autorizado (CREATE/ALTER/DROP) y mutación de tablas de auditoría
+ * - Mínimo privilegio en las 22 tablas aplicativas + esquema pgboss mediante provision_app_runtime_role.sql
+ * - Bloqueo efectivo de DDL no autorizado (CREATE/ALTER/DROP) y mutación de tablas históricas y de auditoría
  */
 
 import { after, before, describe, it } from 'node:test';
@@ -29,9 +29,9 @@ const ALL_DML_TABLES = [
   'password_reset_tokens',
   'user_invitations',
   'songs',
-  'song_versions',
   'song_sources',
   'song_metadata',
+  'visual_documents',
   'worship_services',
   'setlists',
   'setlist_items',
@@ -44,6 +44,8 @@ const ALL_DML_TABLES = [
   'omr_proposal_measures',
   'cas_deletion_intents',
 ] as const;
+
+const POINTER_UPDATE_ONLY_TABLES = ['song_versions'] as const;
 
 const APPEND_ONLY_AUDIT_TABLES = ['audit_logs', 'omr_audit_history'] as const;
 
@@ -145,7 +147,7 @@ describe('GATE 2 REM-01 — PostgreSQL Runtime Least-Privilege & Migration Isola
     assert.ok(roleCheckIdx < migrateIdx, 'assertNonSuperuserRuntimeRole() debe ejecutarse antes que runMigrations()');
   });
 
-  it('3. provision_app_runtime_role.sql provisions NOSUPERUSER/NOCREATEDB/NOCREATEROLE across 21 tables + pgboss and blocks DDL & audit tampering', async () => {
+  it('3. provision_app_runtime_role.sql provisions NOSUPERUSER/NOCREATEDB/NOCREATEROLE across 22 tables + pgboss and blocks DDL, version deletes & audit tampering', async () => {
     const scriptPath = path.resolve(__dirname, '..', 'db', 'scripts', 'provision_app_runtime_role.sql');
     const psqlBin = resolvePsqlBinary();
     const ephemeralPassword = crypto.randomBytes(18).toString('hex');
@@ -187,7 +189,7 @@ describe('GATE 2 REM-01 — PostgreSQL Runtime Least-Privilege & Migration Isola
     assert.strictEqual(roleRow.rolcreaterole, false);
     assert.strictEqual(roleRow.rolbypassrls, false);
 
-    // Verificar privilegios explícitos en las 19 tablas operativas + 2 tablas de auditoría (= 21) + pgboss
+    // Verificar privilegios explícitos en las 19 tablas operativas + 1 tabla histórica sin DELETE (song_versions) + 2 auditoría (= 22) + pgboss
     for (const table of ALL_DML_TABLES) {
       const priv = (
         await pool.query(
@@ -205,6 +207,25 @@ describe('GATE 2 REM-01 — PostgreSQL Runtime Least-Privilege & Migration Isola
       assert.strictEqual(priv.upd, true, `${table} debe permitir UPDATE`);
       assert.strictEqual(priv.del, true, `${table} debe permitir DELETE`);
       assert.strictEqual(priv.trn, false, `${table} NO debe permitir TRUNCATE`);
+    }
+
+    for (const histTable of POINTER_UPDATE_ONLY_TABLES) {
+      const priv = (
+        await pool.query(
+          `SELECT
+             has_table_privilege('bethesda_app_runtime', $1, 'SELECT') AS sel,
+             has_table_privilege('bethesda_app_runtime', $1, 'INSERT') AS ins,
+             has_table_privilege('bethesda_app_runtime', $1, 'UPDATE') AS upd,
+             has_table_privilege('bethesda_app_runtime', $1, 'DELETE') AS del,
+             has_table_privilege('bethesda_app_runtime', $1, 'TRUNCATE') AS trn`,
+          [histTable]
+        )
+      ).rows[0];
+      assert.strictEqual(priv.sel, true, `${histTable} debe permitir SELECT`);
+      assert.strictEqual(priv.ins, true, `${histTable} debe permitir INSERT`);
+      assert.strictEqual(priv.upd, true, `${histTable} debe permitir UPDATE (para is_current)`);
+      assert.strictEqual(priv.del, false, `${histTable} NO debe permitir DELETE`);
+      assert.strictEqual(priv.trn, false, `${histTable} NO debe permitir TRUNCATE`);
     }
 
     for (const auditTable of APPEND_ONLY_AUDIT_TABLES) {
@@ -294,6 +315,14 @@ describe('GATE 2 REM-01 — PostgreSQL Runtime Least-Privilege & Migration Isola
     await assert.rejects(
       async () => runtimePool!.query('DELETE FROM public.omr_audit_history'),
       (err: any) => err.code === '42501' || err.code === '55000'
+    );
+    await assert.rejects(
+      async () => runtimePool!.query('DELETE FROM public.song_versions'),
+      (err: any) => err.code === '42501' || err.code === '55000'
+    );
+    await assert.rejects(
+      async () => runtimePool!.query('TRUNCATE public.song_versions'),
+      (err: any) => err.code === '42501'
     );
     await assert.rejects(
       async () => runtimePool!.query('TRUNCATE public.omr_audit_history'),

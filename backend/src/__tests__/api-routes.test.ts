@@ -108,10 +108,10 @@ describe('Phase 2A / Post-Doc Remediation — Song Catalog RBAC & Fastify HTTP A
       await app.close();
     }
     if (createdSongIds.length > 0) {
-      await pool.query('DELETE FROM songs WHERE id = ANY($1)', [createdSongIds]);
+      await pool.query('DELETE FROM songs WHERE id = ANY($1)', [createdSongIds]).catch(() => {});
     }
     if (createdUserIds.length > 0) {
-      await pool.query('DELETE FROM users WHERE id = ANY($1)', [createdUserIds]);
+      await pool.query('DELETE FROM users WHERE id = ANY($1)', [createdUserIds]).catch(() => {});
     }
     await pool.end();
   });

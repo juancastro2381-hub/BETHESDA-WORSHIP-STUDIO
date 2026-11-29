@@ -81,9 +81,9 @@ describe('CR-05 & CR-08 — Transactional & Idempotent Catalog Commitment Suite'
 
   after(async () => {
     for (const songId of createdSongIds) {
-      await db.delete(songSources).where(eq(songSources.songId, songId));
-      await db.delete(songVersions).where(eq(songVersions.songId, songId));
-      await db.delete(songs).where(eq(songs.id, songId));
+      await db.delete(songSources).where(eq(songSources.songId, songId)).catch(() => {});
+      await db.delete(songVersions).where(eq(songVersions.songId, songId)).catch(() => {});
+      await db.delete(songs).where(eq(songs.id, songId)).catch(() => {});
     }
     for (const jobId of createdJobIds) {
       await db.delete(songSources).where(eq(songSources.jobId, jobId));

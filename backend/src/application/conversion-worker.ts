@@ -33,7 +33,7 @@ import {
   ConversionEngine,
   FormatCapabilitiesEvaluator,
   type ConversionExportResult,
-} from '../../../frontend/src/core/conversion/index.ts';
+} from '@bethesda/music-core/conversion';
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';
 
 export class TransientWorkerError extends Error {

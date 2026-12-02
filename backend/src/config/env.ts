@@ -4,6 +4,7 @@
  */
 
 import * as dotenv from 'dotenv';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -11,16 +12,51 @@ import { z } from 'zod';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+/**
+ * Busca el archivo `.env` subiendo desde el directorio actual (funciona en `src/config` y `dist/config`).
+ */
+export function findDotenvPath(startDir: string = __dirname): string | null {
+  let currentDir = path.resolve(startDir);
+  for (let i = 0; i < 6; i++) {
+    const envCandidate = path.join(currentDir, '.env');
+    if (fs.existsSync(envCandidate)) {
+      return envCandidate;
+    }
+    const backendEnvCandidate = path.join(currentDir, 'backend', '.env');
+    if (fs.existsSync(backendEnvCandidate)) {
+      return backendEnvCandidate;
+    }
+    const parentDir = path.dirname(currentDir);
+    if (parentDir === currentDir) break;
+    currentDir = parentDir;
+  }
+  return null;
+}
+
 dotenv.config();
-dotenv.config({ path: path.resolve(__dirname, '../../.env') });
+const resolvedDotenvPath = findDotenvPath(__dirname);
+if (resolvedDotenvPath) {
+  dotenv.config({ path: resolvedDotenvPath });
+}
 
-// Si la ejecución proviene del ejecutor de pruebas (node/tsx --test), forzar NODE_ENV a 'test'
-const isTestExecution =
-  process.env.NODE_ENV === 'test' ||
-  process.argv.some((arg) => arg.includes('test')) ||
-  process.execArgv.some((arg) => arg.includes('test'));
+/**
+ * Detecta ejecución real del corredor de pruebas evitando falsos positivos por rutas que contengan "test".
+ */
+export function detectTestExecution(
+  env: NodeJS.ProcessEnv = process.env,
+  argv: readonly string[] = process.argv,
+  execArgv: readonly string[] = process.execArgv
+): boolean {
+  if (env.NODE_ENV === 'test' || Boolean(env.NODE_TEST_CONTEXT)) {
+    return true;
+  }
+  if (execArgv.includes('--test') || argv.includes('--test')) {
+    return true;
+  }
+  return argv.slice(1).some((arg) => /\.test\.(?:[cm]?[tj]s)$/i.test(arg));
+}
 
-if (isTestExecution && process.env.NODE_ENV !== 'test') {
+if (detectTestExecution() && process.env.NODE_ENV !== 'test') {
   process.env.NODE_ENV = 'test';
 }
 

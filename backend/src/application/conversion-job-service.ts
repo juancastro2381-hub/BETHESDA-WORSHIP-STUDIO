@@ -33,7 +33,7 @@ import {
   type ConversionSourceCategory,
   type ConversionTargetFormat,
   type FormatCapabilityInfo,
-} from '../../../frontend/src/core/conversion/index.ts';
+} from '@bethesda/music-core/conversion';
 import {
   LocalFileSystemSourceStorageProvider,
   type ISourceStorageProvider,

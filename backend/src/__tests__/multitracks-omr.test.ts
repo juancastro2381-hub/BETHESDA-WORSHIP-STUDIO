@@ -44,8 +44,7 @@ import type { UserEntity } from '../domain/auth-types.ts';
 import type { SongEntity } from '../domain/types.ts';
 import type { AudioAsset } from '../db/schema.ts';
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';
-import { createReferenceSongFixture } from '../../../frontend/src/core/canonical-model/fixtures/reference-song.ts';
-
+import { createReferenceSongFixture } from '@bethesda/music-core/fixtures';
 describe('Workstream D — Phase 3C Multitracks & OMR Suite', () => {
   let app: FastifyInstance;
   let tokenService: JwtTokenService;

@@ -19,12 +19,10 @@ import { extractPdfPageCount } from '../domain/documents/pdf-utils.ts';
 import { NotFoundError, ValidationError } from '../domain/errors.ts';
 import { type SongService } from './song-service.ts';
 import { type SongWithVersion } from '../repositories/song-repository.ts';
-import { CanonicalMusicPayload } from '../../../frontend/src/core/canonical-model/canonical-music-payload.ts';
-import { Timeline } from '../../../frontend/src/core/canonical-model/timeline.ts';
+import { CanonicalMusicPayload, Timeline } from '@bethesda/music-core/canonical-model';
+import { ChordProImporter } from '@bethesda/music-core/ingestion';
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';
 import { PdfTextExtractor, type ExtractedDocument } from '../domain/documents/pdf-text-extractor.ts';
-import { ChordProImporter } from '../../../frontend/src/core/ingestion/chordpro/chordpro-importer.ts';
-
 export interface InspectDocumentParams {
   readonly buffer: Buffer;
   readonly filename: string;

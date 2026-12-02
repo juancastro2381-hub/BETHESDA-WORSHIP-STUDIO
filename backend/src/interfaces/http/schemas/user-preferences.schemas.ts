@@ -4,6 +4,7 @@
  * Aplica DEC-02, DEC-03, DEC-04 y DEC-05, asegurando invariantes musicales entre instrumentos y representaciones.
  */
 
+import { InstrumentRegistry } from '@bethesda/music-core/projection';
 import { z } from 'zod';
 import type { UserRole } from '../../../domain/auth-types.ts';
 
@@ -44,23 +45,14 @@ export const ClefTypeEnum = z.enum([
 export type ClefType = z.infer<typeof ClefTypeEnum>;
 
 /**
- * Matriz de representaciones soportadas por cada uno de los 12 perfiles de instrumento registrados.
- * Fuente autoritativa: frontend/src/core/projection/instrument-profile.ts
+ * Matriz de representaciones soportadas por cada uno de los perfiles de instrumento registrados.
+ * Derivada directamente de `@bethesda/music-core/projection`.
  */
-export const INSTRUMENT_SUPPORTED_VIEWS: Record<string, ViewRepresentation[]> = {
-  acoustic_guitar: ['STANDARD_NOTATION', 'TABLATURE', 'CHORDS', 'LYRICS', 'SECTION_MARKERS'],
-  electric_guitar: ['STANDARD_NOTATION', 'TABLATURE', 'CHORDS', 'LYRICS', 'SECTION_MARKERS'],
-  bass: ['STANDARD_NOTATION', 'TABLATURE', 'CHORDS', 'LYRICS', 'SECTION_MARKERS'],
-  acoustic_piano: ['GRAND_STAFF', 'STANDARD_NOTATION', 'CHORDS', 'LYRICS', 'SECTION_MARKERS'],
-  keyboard: ['GRAND_STAFF', 'STANDARD_NOTATION', 'CHORDS', 'LYRICS', 'SECTION_MARKERS'],
-  drums: ['PERCUSSION_NOTATION', 'LYRICS', 'SECTION_MARKERS'],
-  alto_sax: ['STANDARD_NOTATION', 'CHORDS', 'SECTION_MARKERS'],
-  tenor_sax: ['STANDARD_NOTATION', 'CHORDS', 'SECTION_MARKERS'],
-  trumpet: ['STANDARD_NOTATION', 'CHORDS', 'SECTION_MARKERS'],
-  lead_vocal: ['STANDARD_NOTATION', 'LYRICS', 'CHORDS', 'SECTION_MARKERS'],
-  backing_vocal: ['STANDARD_NOTATION', 'LYRICS', 'CHORDS', 'SECTION_MARKERS'],
-  generic: ['STANDARD_NOTATION', 'CHORDS', 'LYRICS', 'SECTION_MARKERS'],
-};
+export const INSTRUMENT_SUPPORTED_VIEWS: Record<string, ViewRepresentation[]> = Object.fromEntries(
+  new InstrumentRegistry()
+    .getAll()
+    .map((profile) => [profile.id, Array.from(profile.supportedRepresentations) as ViewRepresentation[]])
+);
 
 /**
  * Esquema de validación para la actualización/creación de preferencias del usuario autenticado (PUT /me/preferences).

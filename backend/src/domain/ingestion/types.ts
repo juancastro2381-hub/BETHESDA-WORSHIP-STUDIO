@@ -3,7 +3,7 @@
  * @description Tipos, estados, contratos de adaptadores y DTOs del subsistema universal de ingesta musical (Fase 1B).
  */
 
-import type { CanonicalMusicPayloadJSON } from '../../../../frontend/src/core/canonical-model/index.ts';
+import type { CanonicalMusicPayloadJSON } from '@bethesda/music-core/canonical-model';
 import type { AuthenticatedUser } from '../auth-types.ts';
 
 export type IngestionSourceType =

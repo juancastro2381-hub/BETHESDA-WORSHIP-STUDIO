@@ -27,7 +27,7 @@ import { env } from '../config/env.ts';
 import type { UserEntity } from '../domain/auth-types.ts';
 import type { SongEntity } from '../domain/types.ts';
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';
-import { createReferenceSongFixture } from '../../../frontend/src/core/canonical-model/fixtures/reference-song.ts';
+import { createReferenceSongFixture } from '@bethesda/music-core/fixtures';
 import { PG_FK_RESTRICT_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 
 describe('Workstream A — Audio Infrastructure, Download & Range Streaming Suite', () => {

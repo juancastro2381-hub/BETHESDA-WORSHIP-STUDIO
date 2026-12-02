@@ -1,18 +1,5 @@
 /**
  * @file index.ts
- * @description Punto de entrada unificado del Núcleo de Teoría Musical (Phase 1A).
- * Exporta tipos, objetos de valor y funciones de cálculo matemático musical puro.
+ * @description Adaptador de compatibilidad hacia atrás que re-exporta desde @bethesda/music-core/music-theory.
  */
-
-export * from './accidental.ts';
-export * from './pitch-class.ts';
-export * from './note-name.ts';
-export * from './pitch.ts';
-export * from './interval.ts';
-export * from './scale-degree.ts';
-export * from './key-signature.ts';
-export * from './musical-key.ts';
-export * from './enharmonic-spelling.ts';
-export * from './chord-quality.ts';
-export * from './chord.ts';
-export * from './transposition.ts';
+export * from '@bethesda/music-core/music-theory';

@@ -48,24 +48,28 @@ import {
   DrizzleSongVersionRepository,
   type ISongVersionRepository,
 } from '../repositories/version-repository.ts';
-import { CanonicalMusicPayload, type CanonicalMusicPayloadJSON } from '../../../frontend/src/core/canonical-model/canonical-music-payload.ts';
-import { ChordEvent } from '../../../frontend/src/core/canonical-model/chord-event.ts';
-import { InstrumentTrack } from '../../../frontend/src/core/canonical-model/instrument-track.ts';
-import { LyricSyllable } from '../../../frontend/src/core/canonical-model/lyric-syllable.ts';
-import { Measure } from '../../../frontend/src/core/canonical-model/measure.ts';
-import { Note, Rest, Voice } from '../../../frontend/src/core/canonical-model/musical-event.ts';
-import { Section } from '../../../frontend/src/core/canonical-model/section.ts';
-import { TimeSignature } from '../../../frontend/src/core/canonical-model/time-signature.ts';
-import { Timeline } from '../../../frontend/src/core/canonical-model/timeline.ts';
-import { UnifiedMusicImporter } from '../../../frontend/src/core/ingestion/unified-importer.ts';
-import { InstrumentRegistry, type InstrumentProfile } from '../../../frontend/src/core/projection/instrument-profile.ts';
+import {
+  CanonicalMusicPayload,
+  type CanonicalMusicPayloadJSON,
+  ChordEvent,
+  InstrumentTrack,
+  LyricSyllable,
+  Measure,
+  Note,
+  Rest,
+  Voice,
+  Section,
+  TimeSignature,
+  Timeline,
+} from '@bethesda/music-core/canonical-model';
+import { UnifiedMusicImporter } from '@bethesda/music-core/ingestion';
+import { InstrumentRegistry, type InstrumentProfile } from '@bethesda/music-core/projection';
 import {
   StandFormatCapabilityResolver,
   type SongContentSummary,
   type StandFormatCapabilityDescriptor,
   type StandReadingFormatId,
-} from '../../../frontend/src/core/workspace/stand-format-capabilities.ts';
-
+} from '@bethesda/music-core/capabilities';
 export type CompletionSourceKind =
   | 'MUSICXML'
   | 'MIDI'

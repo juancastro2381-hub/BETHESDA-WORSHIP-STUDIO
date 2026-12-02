@@ -5,8 +5,7 @@
 
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { MusicXmlImporter } from '../../../../../../frontend/src/core/ingestion/musicxml/musicxml-importer.ts';
-import { XmlParser } from '../../../../../../frontend/src/core/ingestion/xml/xml-parser.ts';
+import { MusicXmlImporter, XmlParser } from '@bethesda/music-core/ingestion';
 import { ValidationError } from '../../../errors.ts';
 import type { AuthenticatedUser } from '../../../auth-types.ts';
 import type {

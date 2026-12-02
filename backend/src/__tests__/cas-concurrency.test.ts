@@ -31,7 +31,7 @@ import { SongService } from '../application/song-service.ts';
 import { DrizzleSongRepository } from '../repositories/song-repository.ts';
 import { DrizzleSongVersionRepository } from '../repositories/version-repository.ts';
 import { ConversionJobService } from '../application/conversion-job-service.ts';
-import { createReferenceSongFixture } from '../../../frontend/src/core/canonical-model/fixtures/reference-song.ts';
+import { createReferenceSongFixture } from '@bethesda/music-core/fixtures';
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';
 import { PG_FK_RESTRICT_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 

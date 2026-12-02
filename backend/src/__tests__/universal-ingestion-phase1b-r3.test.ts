@@ -37,10 +37,13 @@ import { DrizzleSongVersionRepository } from '../repositories/version-repository
 import { DrizzleUserRepository } from '../repositories/user-repository.ts';
 import { LocalFileSystemSourceStorageProvider } from '../domain/ingestion/source-storage-provider.ts';
 import type { AuthenticatedUser } from '../domain/auth-types.ts';
-import { TempoMap, TempoEvent } from '../../../frontend/src/core/canonical-model/tempo-map.ts';
-import { Timeline } from '../../../frontend/src/core/canonical-model/timeline.ts';
-import { Measure } from '../../../frontend/src/core/canonical-model/measure.ts';
-import { CanonicalMusicPayload } from '../../../frontend/src/core/canonical-model/canonical-music-payload.ts';
+import {
+  TempoMap,
+  TempoEvent,
+  Timeline,
+  Measure,
+  CanonicalMusicPayload,
+} from '@bethesda/music-core/canonical-model';
 import { CanonicalSerializer, CanonicalDeserializer } from '../domain/canonical-serializer.ts';
 import { PG_FK_RESTRICT_CODES, ignoreExpectedPgError } from './helpers/pg-cleanup.ts';
 

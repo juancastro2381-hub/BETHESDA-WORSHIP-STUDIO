@@ -5,8 +5,8 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { CanonicalMusicPayload } from '../../../frontend/src/core/canonical-model/index.ts';
-import { createReferenceSongFixture } from '../../../frontend/src/core/canonical-model/fixtures/reference-song.ts';
+import { CanonicalMusicPayload } from '@bethesda/music-core/canonical-model';
+import { createReferenceSongFixture } from '@bethesda/music-core/fixtures';
 import {
   CanonicalDeserializer,
   CanonicalSerializer,

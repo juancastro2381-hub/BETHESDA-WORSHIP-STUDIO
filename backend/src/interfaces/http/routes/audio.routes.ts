@@ -19,10 +19,12 @@ import { ROLE_PERMISSIONS, type Permission, type UserRole } from '../../../domai
 import { globalStreamTicketService } from '../../../application/stream-ticket-service.ts';
 import { globalPythonAudioWorkerBridge } from '../../../infrastructure/python-worker/python-audio-worker-bridge.ts';
 import { AudioTranscriptionService } from '../../../application/audio-transcription-service.ts';
-import { CanonicalMusicPayload } from '../../../../../frontend/src/core/canonical-model/canonical-music-payload.ts';
-import { Timeline } from '../../../../../frontend/src/core/canonical-model/timeline.ts';
-import { TempoMap } from '../../../../../frontend/src/core/canonical-model/tempo-map.ts';
-import { CANONICAL_TPQN } from '../../../../../frontend/src/core/canonical-model/types.ts';
+import {
+  CanonicalMusicPayload,
+  Timeline,
+  TempoMap,
+  CANONICAL_TPQN,
+} from '@bethesda/music-core/canonical-model';
 import { CanonicalSerializer } from '../../../domain/canonical-serializer.ts';
 
 const AUDIO_UPLOAD_HTTP_BODY_LIMIT = 80 * 1024 * 1024; // 80 MiB (cubre 50 MiB binarios o ~67 MiB Base64)

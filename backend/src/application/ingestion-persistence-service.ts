@@ -5,7 +5,7 @@
  * Reutiliza la arquitectura de IngestionService desarrollada en la Fase 1H sin duplicar parsers.
  */
 
-import { IngestionService } from '../../../frontend/src/core/ingestion/index.ts';
+import { IngestionService } from '@bethesda/music-core/ingestion';
 import type { SongWithVersion } from '../repositories/song-repository.ts';
 import { SongService } from './song-service.ts';
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';

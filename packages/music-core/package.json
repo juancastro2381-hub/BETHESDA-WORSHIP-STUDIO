@@ -1,0 +1,63 @@
+{
+  "name": "@bethesda/music-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./music-theory": {
+      "types": "./dist/music-theory/index.d.ts",
+      "default": "./dist/music-theory/index.js"
+    },
+    "./canonical-model": {
+      "types": "./dist/canonical-model/index.d.ts",
+      "default": "./dist/canonical-model/index.js"
+    },
+    "./tablature": {
+      "types": "./dist/tablature/index.d.ts",
+      "default": "./dist/tablature/index.js"
+    },
+    "./projection": {
+      "types": "./dist/projection/index.d.ts",
+      "default": "./dist/projection/index.js"
+    },
+    "./capabilities": {
+      "types": "./dist/capabilities/index.d.ts",
+      "default": "./dist/capabilities/index.js"
+    },
+    "./ingestion": {
+      "types": "./dist/ingestion/index.d.ts",
+      "default": "./dist/ingestion/index.js"
+    },
+    "./conversion": {
+      "types": "./dist/conversion/index.d.ts",
+      "default": "./dist/conversion/index.js"
+    },
+    "./errors": {
+      "types": "./dist/errors/index.d.ts",
+      "default": "./dist/errors/index.js"
+    },
+    "./serialization": {
+      "types": "./dist/serialization/index.d.ts",
+      "default": "./dist/serialization/index.js"
+    },
+    "./fixtures": {
+      "types": "./dist/fixtures/index.d.ts",
+      "default": "./dist/fixtures/index.js"
+    },
+    "./fixtures/node": {
+      "types": "./dist/fixtures/node/real-files.d.ts",
+      "default": "./dist/fixtures/node/real-files.js"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');if(fs.existsSync('src/fixtures/node/files')){fs.cpSync('src/fixtures/node/files','dist/fixtures/node/files',{recursive:true,force:true});}\"",
+    "test": "tsx --test --test-concurrency=1 \"src/**/__tests__/**/*.test.ts\""
+  }
+}

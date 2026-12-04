@@ -1,16 +1,26 @@
 /**
  * @file document-storage-provider.ts
  * @description Proveedor de almacenamiento físico seguro para documentos de partituras (PDF e imágenes) (Fase B).
- * Implementa aislamiento en el sistema de archivos, prevención estricta de path traversal,
- * cálculo criptográfico SHA-256 e integridad inmutable.
+ * Implementa aislamiento en el sistema de archivos, prevención estricta de path traversal y escapes por symlinks,
+ * escrituras atómicas, lista blanca de extensiones y cálculo criptográfico SHA-256.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { Readable } from 'node:stream';
-import { type DocumentSaveResult } from './document-types.ts';
-import { DEFAULT_MAX_DOCUMENT_FILE_SIZE_BYTES } from './document-types.ts';
+import { type DocumentSaveResult, DEFAULT_MAX_DOCUMENT_FILE_SIZE_BYTES } from './document-types.ts';
+import { ValidationError } from '../errors.ts';
+import { canonicalizeStorageBaseDir, resolveContainedStorageKeyPath } from '../storage/safe-path.ts';
+
+const ALLOWED_DOCUMENT_EXTENSIONS = new Set([
+  '.pdf',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.tif',
+  '.tiff',
+]);
 
 export interface IDocumentStorageProvider {
   save(filename: string, buffer: Buffer): Promise<DocumentSaveResult>;
@@ -29,58 +39,55 @@ export class LocalFileSystemDocumentStorageProvider implements IDocumentStorageP
     baseDir: string = 'storage/documents',
     maxSizeBytes: number = DEFAULT_MAX_DOCUMENT_FILE_SIZE_BYTES
   ) {
-    this.baseDir = path.resolve(process.cwd(), baseDir);
+    this.baseDir = canonicalizeStorageBaseDir(baseDir);
     this.maxSizeBytes = maxSizeBytes;
-
-    // Asegurar que el directorio base de documentos exista
-    if (!fs.existsSync(this.baseDir)) {
-      fs.mkdirSync(this.baseDir, { recursive: true });
-    }
   }
 
   /**
-   * Resuelve y valida una clave contra ataques de Path Traversal (Directory Traversal).
-   * Lanza un error de seguridad si el destino se encuentra fuera del baseDir.
+   * Resuelve y valida una clave contra ataques de Path Traversal, bytes nulos,
+   * separadores de directorio y escapes por enlaces simbólicos (symlinks).
    */
   public resolveSafePath(storageKey: string): string {
-    if (!storageKey || storageKey.includes('..') || path.isAbsolute(storageKey)) {
-      throw new Error(`Violación de seguridad: Intento de Path Traversal detectado en: ${storageKey}`);
-    }
-
-    const sanitizedKey = path.basename(storageKey);
-    const resolvedPath = path.resolve(this.baseDir, sanitizedKey);
-
-    if (!resolvedPath.startsWith(this.baseDir)) {
-      throw new Error(`Violación de seguridad: Intento de Path Traversal detectado en: ${storageKey}`);
-    }
-
-    return resolvedPath;
+    return resolveContainedStorageKeyPath(this.baseDir, storageKey);
   }
 
   /**
-   * Guarda un buffer de documento validando límites y calculando checksum SHA-256.
+   * Guarda un buffer de documento validando extensión y límites, escribiendo de forma atómica
+   * (archivo temporal + rename) y calculando checksum SHA-256.
    */
   public async save(filename: string, buffer: Buffer): Promise<DocumentSaveResult> {
     if (buffer.length > this.maxSizeBytes) {
-      throw new Error(
+      throw new ValidationError(
         `El documento (${buffer.length} bytes) excede el tamaño máximo permitido de ${this.maxSizeBytes} bytes.`
       );
     }
 
     if (buffer.length === 0) {
-      throw new Error('El archivo de documento no puede estar vacío.');
+      throw new ValidationError('El archivo de documento no puede estar vacío.');
     }
 
-    // Generar nombre físico único e impredecible preservando la extensión
-    const ext = path.extname(filename).toLowerCase() || '.pdf';
+    const ext = path.extname(filename).toLowerCase();
+    if (!ext || !ALLOWED_DOCUMENT_EXTENSIONS.has(ext)) {
+      throw new ValidationError(
+        `Extensión de documento no permitida: "${ext || '(sin extensión)'}". Permitidas: .pdf, .png, .jpg, .jpeg, .webp, .tif, .tiff.`
+      );
+    }
+
     const uniqueKey = `${crypto.randomUUID()}${ext}`;
     const targetPath = this.resolveSafePath(uniqueKey);
+    const tempPath = `${targetPath}.tmp.${crypto.randomUUID()}`;
 
-    // Calcular hash SHA-256
     const hash = crypto.createHash('sha256').update(buffer).digest('hex');
 
-    // Escribir archivo en disco
-    await fs.promises.writeFile(targetPath, buffer);
+    try {
+      await fs.promises.writeFile(tempPath, buffer);
+      await fs.promises.rename(tempPath, targetPath);
+    } catch (err) {
+      if (fs.existsSync(tempPath)) {
+        await fs.promises.unlink(tempPath).catch(() => {});
+      }
+      throw err;
+    }
 
     return {
       storageKey: uniqueKey,

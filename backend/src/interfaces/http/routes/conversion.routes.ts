@@ -133,7 +133,7 @@ export const conversionRoutes: FastifyPluginAsync = async (fastify) => {
     async (request, reply) => {
       const parsed = ValidateInputSchema.safeParse(request.body);
       if (!parsed.success) {
-        throw new ValidationError(parsed.error.errors.map((e) => e.message).join('; '));
+        throw new ValidationError(parsed.error.issues.map((e) => e.message).join('; '));
       }
       assertSafeConversionPayloadSize(parsed.data);
 
@@ -158,7 +158,7 @@ export const conversionRoutes: FastifyPluginAsync = async (fastify) => {
     async (request, reply) => {
       const parsed = TranspileInputSchema.safeParse(request.body);
       if (!parsed.success) {
-        throw new ValidationError(parsed.error.errors.map((e) => e.message).join('; '));
+        throw new ValidationError(parsed.error.issues.map((e) => e.message).join('; '));
       }
       assertSafeConversionPayloadSize(parsed.data);
 
@@ -185,7 +185,7 @@ export const conversionRoutes: FastifyPluginAsync = async (fastify) => {
 
       const parsed = TranspileInputSchema.safeParse(request.body);
       if (!parsed.success) {
-        throw new ValidationError(parsed.error.errors.map((e) => e.message).join('; '));
+        throw new ValidationError(parsed.error.issues.map((e) => e.message).join('; '));
       }
       assertSafeConversionPayloadSize(parsed.data);
 

@@ -14,6 +14,8 @@ import { AudioService } from '../../../application/audio-service.ts';
 import { AuthGuard } from '../middlewares/auth-middleware.ts';
 import { JwtTokenService } from '../../../application/token-service.ts';
 import { DrizzleUserRepository } from '../../../repositories/user-repository.ts';
+import { DrizzleAuditLogRepository } from '../../../repositories/audit-repository.ts';
+import { AuditService } from '../../../application/audit-service.ts';
 import { UnauthorizedError, ForbiddenError, ValidationError } from '../../../domain/errors.ts';
 import { ROLE_PERMISSIONS, type Permission, type UserRole } from '../../../domain/auth-types.ts';
 import { globalStreamTicketService } from '../../../application/stream-ticket-service.ts';
@@ -360,11 +362,13 @@ const CreateAudioDraftSongBodySchema = z.object({
 const ReconcileRecoveryBodySchema = z
   .object({
     purgeOrphanFiles: z.boolean().optional().default(false),
+    confirmPurge: z.boolean().optional().default(false),
     recoverFailedOperations: z.boolean().optional().default(true),
     minOrphanAgeMs: z.number().int().nonnegative().optional().default(60_000),
   })
   .default({
     purgeOrphanFiles: false,
+    confirmPurge: false,
     recoverFailedOperations: true,
     minOrphanAgeMs: 60_000,
   });
@@ -386,6 +390,7 @@ export const audioRoutes: FastifyPluginAsync = async (fastify) => {
   const tokenService = new JwtTokenService(env.JWT_SECRET, env.JWT_ACCESS_EXPIRES_IN);
   const userRepo = new DrizzleUserRepository();
   const authGuard = new AuthGuard(tokenService, userRepo);
+  const auditService = new AuditService(new DrizzleAuditLogRepository());
 
   const audioService = globalAudioService;
 
@@ -686,11 +691,40 @@ export const audioRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post(
     '/audio/recovery/reconcile',
     {
-      preHandler: [authGuard.requirePermission('audit:read', true)],
+      preHandler: [
+        authGuard.requirePermission('audit:read', true),
+        authGuard.requireRole(['ADMIN', 'SUPER_ADMIN'], true),
+      ],
     },
     async (request, reply) => {
       const options = ReconcileRecoveryBodySchema.parse(request.body ?? {});
+      if (options.purgeOrphanFiles && !options.confirmPurge) {
+        throw new ValidationError(
+          'La purga destructiva de archivos huérfanos (purgeOrphanFiles: true) requiere confirmación explícita (confirmPurge: true).'
+        );
+      }
+
       const report = await audioService.reconcileStorageConsistency(options);
+
+      await auditService.log({
+        eventType: 'AUDIO_STORAGE_RECONCILED',
+        userId: request.user!.sub,
+        resource: 'audio:storage',
+        ipAddress: request.ip || request.socket?.remoteAddress || null,
+        userAgent: (request.headers['user-agent'] as string) || null,
+        metadata: {
+          purgeOrphanFiles: options.purgeOrphanFiles,
+          confirmPurge: options.confirmPurge,
+          recoverFailedOperations: options.recoverFailedOperations,
+          minOrphanAgeMs: options.minOrphanAgeMs,
+          rehydrationSucceeded: report.rehydrationReport.rehydrationSucceeded,
+          recoveredCount: report.recoveredOperations.length,
+          purgedOrphansCount: report.purgedOrphanFiles.length,
+          pendingRecoveryCount: report.pendingRecoveryRecords.length,
+          manualInterventionCount: report.manualInterventionRecords.length,
+          malformedEventsCount: report.malformedRecoveryEvents.length,
+        },
+      });
 
       request.log.info(
         {
@@ -725,9 +759,10 @@ export const audioRoutes: FastifyPluginAsync = async (fastify) => {
       const { id } = AudioIdParamSchema.parse(request.params);
       const user = request.user!;
 
-      // Anti-IDOR: verificar propiedad o privilegios de administración
+      // Anti-IDOR: verificar propiedad o privilegios de administración/liderazgo
       const asset = await audioService.getAudioById(id);
-      const isPrivileged = user.role === 'SUPER_ADMIN' || user.role === 'WORSHIP_LEADER';
+      const isPrivileged =
+        user.role === 'SUPER_ADMIN' || user.role === 'ADMIN' || user.role === 'WORSHIP_LEADER';
       const isOwner = asset.uploadedByUserId === user.sub;
 
       if (!isPrivileged && !isOwner) {

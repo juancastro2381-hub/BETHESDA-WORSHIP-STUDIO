@@ -15,21 +15,15 @@ import {
 // ============================================================================
 
 export const SetlistStatusSchema = z.enum(SetlistStatusEnum, {
-  errorMap: () => ({
-    message: "El estado debe ser uno de: 'PLANNING', 'ACTIVE', 'COMPLETED', 'ARCHIVED'",
-  }),
+  error: "El estado debe ser uno de: 'PLANNING', 'ACTIVE', 'COMPLETED', 'ARCHIVED'",
 });
 
 export const SetlistItemTypeSchema = z.enum(SetlistItemTypeEnum, {
-  errorMap: () => ({
-    message: "El tipo de ítem debe ser 'SONG' o 'SERVICE_MOMENT'",
-  }),
+  error: "El tipo de ítem debe ser 'SONG' o 'SERVICE_MOMENT'",
 });
 
 export const TransitionTypeSchema = z.enum(TransitionTypeEnum, {
-  errorMap: () => ({
-    message: "El tipo de transición debe ser 'SEGUE', 'CROSSFADE', 'STOP' o 'MEDLEY'",
-  }),
+  error: "El tipo de transición debe ser 'SEGUE', 'CROSSFADE', 'STOP' o 'MEDLEY'",
 });
 
 // ============================================================================
@@ -37,12 +31,12 @@ export const TransitionTypeSchema = z.enum(TransitionTypeEnum, {
 // ============================================================================
 
 export const SetlistIdParamSchema = z.object({
-  id: z.string().uuid({ message: 'El parámetro id de setlist debe ser un UUID válido.' }),
+  id: z.guid({ message: 'El parámetro id de setlist debe ser un UUID válido.' }),
 });
 
 export const SetlistItemIdParamSchema = z.object({
-  id: z.string().uuid({ message: 'El parámetro id de setlist debe ser un UUID válido.' }),
-  itemId: z.string().uuid({ message: 'El parámetro itemId debe ser un UUID válido.' }),
+  id: z.guid({ message: 'El parámetro id de setlist debe ser un UUID válido.' }),
+  itemId: z.guid({ message: 'El parámetro itemId debe ser un UUID válido.' }),
 });
 
 // ============================================================================
@@ -150,9 +144,7 @@ export const DuplicateSetlistBodySchema = z.object({
  */
 export const ReadingFormatEnum = ['SCORE', 'CHORD_SHEET', 'LYRICS', 'TAB'] as const;
 export const ReadingFormatSchema = z.enum(ReadingFormatEnum, {
-  errorMap: () => ({
-    message: "El formato de lectura debe ser 'SCORE', 'CHORD_SHEET', 'LYRICS' o 'TAB'",
-  }),
+  error: "El formato de lectura debe ser 'SCORE', 'CHORD_SHEET', 'LYRICS' o 'TAB'",
 });
 
 const ItemMusicalConfigShape = {

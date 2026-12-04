@@ -57,6 +57,42 @@ export function resolveMigrationDatabaseUrl(config: MigrationDbResolutionConfig)
     return { url: config.TEST_DATABASE_URL, isDedicatedMigrationPool: false };
   }
 
+  if (config.NODE_ENV === 'production') {
+    if (!config.MIGRATION_DATABASE_URL || !config.MIGRATION_DATABASE_URL.trim()) {
+      throw new Error(
+        '❌ Invariante de Seguridad Violada (A8): MIGRATION_DATABASE_URL es obligatoria para ejecutar migraciones en NODE_ENV=production.'
+      );
+    }
+
+    if (config.MIGRATION_DATABASE_URL.trim() === config.DATABASE_URL.trim()) {
+      throw new Error(
+        '❌ Invariante de Seguridad Violada (A8): MIGRATION_DATABASE_URL en NODE_ENV=production debe ser distinta de DATABASE_URL.'
+      );
+    }
+
+    let migrationUser = '';
+    let runtimeUser = '';
+    try {
+      migrationUser = decodeURIComponent(new URL(config.MIGRATION_DATABASE_URL).username).toLowerCase();
+      runtimeUser = decodeURIComponent(new URL(config.DATABASE_URL).username).toLowerCase();
+    } catch {
+      throw new Error(
+        '❌ Invariante de Seguridad Violada (A8): MIGRATION_DATABASE_URL o DATABASE_URL inválida en NODE_ENV=production.'
+      );
+    }
+
+    if (
+      areDatabaseTargetsEquivalent(config.MIGRATION_DATABASE_URL, config.DATABASE_URL) &&
+      (!migrationUser || !runtimeUser || migrationUser === runtimeUser)
+    ) {
+      throw new Error(
+        '❌ Invariante de Seguridad Violada (A8): MIGRATION_DATABASE_URL en NODE_ENV=production no puede compartir el mismo destino y usuario que el rol runtime DATABASE_URL.'
+      );
+    }
+
+    return { url: config.MIGRATION_DATABASE_URL, isDedicatedMigrationPool: true };
+  }
+
   if (config.MIGRATION_DATABASE_URL) {
     return { url: config.MIGRATION_DATABASE_URL, isDedicatedMigrationPool: true };
   }

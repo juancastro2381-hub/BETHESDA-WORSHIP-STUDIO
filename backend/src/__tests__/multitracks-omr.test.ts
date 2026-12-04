@@ -952,7 +952,11 @@ describe('Workstream D — Phase 3C Multitracks & OMR Suite', () => {
           ]
         );
       },
-      /llave foránea|foreign key|Fallo al crear/
+      (err: any) => {
+        const raw = err?.cause ?? err;
+        const msg = `${String(raw?.message ?? '')} ${String(err?.message ?? '')}`;
+        return raw?.code === '23503' || /llave foránea|foreign key|Fallo al crear/.test(msg);
+      }
     );
 
     // Verificar que la fila de sesión NO fue persistida (rollback atómico)

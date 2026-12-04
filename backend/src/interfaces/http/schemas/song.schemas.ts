@@ -16,12 +16,12 @@ export const ListSongsQuerySchema = z.object({
 });
 
 export const SongIdParamSchema = z.object({
-  songId: z.string().uuid({ message: 'El parámetro songId debe ser un UUID válido.' }),
+  songId: z.guid({ message: 'El parámetro songId debe ser un UUID válido.' }),
 });
 
 export const VersionIdParamSchema = z.object({
-  songId: z.string().uuid({ message: 'El parámetro songId debe ser un UUID válido.' }),
-  versionId: z.string().uuid({ message: 'El parámetro versionId debe ser un UUID válido.' }),
+  songId: z.guid({ message: 'El parámetro songId debe ser un UUID válido.' }),
+  versionId: z.guid({ message: 'El parámetro versionId debe ser un UUID válido.' }),
 });
 
 export const CreateSongBodySchema = z.object({
@@ -35,7 +35,7 @@ export const CreateSongBodySchema = z.object({
   versionName: z.string().max(255).optional(),
   versionDescription: z.string().optional(),
   sourceFormat: SongSourceFormatSchema,
-  canonicalPayload: z.record(z.unknown()), // Se valida exhaustivamente con CanonicalDeserializer en servidor
+  canonicalPayload: z.record(z.string(), z.unknown()), // Se valida exhaustivamente con CanonicalDeserializer en servidor
   sourceRecord: z
     .object({
       filename: z.string().optional(),
@@ -58,7 +58,7 @@ export const CreateVersionBodySchema = z.object({
   name: z.string().min(1).max(255).default('Nueva Versión'),
   description: z.string().optional(),
   sourceFormat: SongSourceFormatSchema,
-  canonicalPayload: z.record(z.unknown()),
+  canonicalPayload: z.record(z.string(), z.unknown()),
   setAsCurrent: z.boolean().default(true),
   sourceRecord: z
     .object({

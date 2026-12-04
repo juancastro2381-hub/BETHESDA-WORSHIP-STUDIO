@@ -203,7 +203,8 @@ export type SecurityEventType =
   | 'SETLIST_DELETED'
   | 'SETLIST_DUPLICATED'
   | 'WORSHIP_SERVICE_CREATED'
-  | 'WORSHIP_SERVICE_DELETED';
+  | 'WORSHIP_SERVICE_DELETED'
+  | 'AUDIO_STORAGE_RECONCILED';
 
 export interface AuditLogEntity {
   id: string;

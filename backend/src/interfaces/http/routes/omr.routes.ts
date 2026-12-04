@@ -45,7 +45,7 @@ const UploadOmrBodySchema = z.object({
 
 const ReviewOmrBodySchema = z.object({
   status: z.enum(['APPROVED_FOR_IMPORT', 'REJECTED'], {
-    errorMap: () => ({ message: 'El estado debe ser APPROVED_FOR_IMPORT o REJECTED' }),
+    error: 'El estado debe ser APPROVED_FOR_IMPORT o REJECTED',
   }),
   notes: z.string().max(1000).optional(),
 });

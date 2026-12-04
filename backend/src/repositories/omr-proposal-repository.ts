@@ -754,12 +754,16 @@ export class DrizzleOmrProposalRepository implements IOmrProposalRepository {
 
       return deleted.length > 0;
     } catch (err: any) {
+      const pgErr = err?.cause ?? err;
+      const errCode = pgErr?.code ?? err?.code;
+      const combinedMsg = `${String(pgErr?.message || '')} ${String(err?.message || err)}`;
       if (
-        err?.code === '23503' ||
-        err?.cause?.code === '23503' ||
-        String(err?.message || err).includes('23503') ||
-        String(err?.message || err).includes('violates foreign key constraint') ||
-        String(err?.message || err).includes('violates RESTRICT')
+        errCode === '23503' ||
+        errCode === '23001' ||
+        combinedMsg.includes('23503') ||
+        combinedMsg.includes('23001') ||
+        combinedMsg.includes('violates foreign key constraint') ||
+        combinedMsg.includes('violates RESTRICT')
       ) {
         throw new ValidationError(
           'No se puede eliminar la propuesta OMR porque contiene registros históricos de auditoría inmutables.'

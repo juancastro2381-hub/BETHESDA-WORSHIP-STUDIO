@@ -21,9 +21,19 @@ async function start() {
     // 0. Verificar en el arranque que el rol runtime de la aplicación no tenga privilegios de superusuario/DBA
     await assertNonSuperuserRuntimeRole();
 
-    // 1. Ejecutar migraciones automáticas al iniciar
-    console.log('📦 Verificando y aplicando migraciones de base de datos...');
-    await runMigrations();
+    // 1. Ejecutar migraciones automáticas al iniciar (en producción solo si AUTO_RUN_MIGRATIONS=true y existe MIGRATION_DATABASE_URL)
+    const shouldAutoRunMigrations =
+      env.NODE_ENV !== 'production' ||
+      (env.AUTO_RUN_MIGRATIONS && Boolean(env.MIGRATION_DATABASE_URL));
+
+    if (shouldAutoRunMigrations) {
+      console.log('📦 Verificando y aplicando migraciones de base de datos...');
+      await runMigrations();
+    } else {
+      console.log(
+        '🔒 Producción: migraciones automáticas en el arranque deshabilitadas (ejecute migraciones fuera de banda mediante DBA/CI con MIGRATION_DATABASE_URL).'
+      );
+    }
 
     // 2. Ejecutar bootstrap seguro de SUPER_ADMIN si la base de datos está vacía
     if (env.INITIAL_SUPERADMIN_EMAIL && env.INITIAL_SUPERADMIN_PASSWORD) {
@@ -51,7 +61,9 @@ async function start() {
 
     const address = await app.listen({ port: env.PORT, host: env.HOST });
     console.log(`\n🎵 Bethesda Worship Studio API escuchando en: ${address}`);
-    console.log(`📖 Documentación Swagger disponible en: ${address}/documentation\n`);
+    if (env.NODE_ENV !== 'production' || env.SWAGGER_ENABLED) {
+      console.log(`📖 Documentación Swagger disponible en: ${address}/documentation\n`);
+    }
 
     // 4. Iniciar ConversionWorker de segundo plano (CR-01)
     const conversionWorker = new ConversionWorker();

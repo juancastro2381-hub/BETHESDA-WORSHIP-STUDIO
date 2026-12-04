@@ -346,10 +346,12 @@ export class DrizzleSetlistRepository implements ISetlistRepository {
   }
 
   private async handleUniqueActiveConflict(error: unknown, fallbackMessage?: string): Promise<never> {
-    const pgErr = error as { code?: string; constraint?: string; message?: string };
+    const rawErr = (error as { cause?: unknown })?.cause ?? error;
+    const pgErr = rawErr as { code?: string; constraint?: string; message?: string };
+    const combinedMessage = `${pgErr?.message ?? ''} ${error instanceof Error ? error.message : ''}`;
     if (
       pgErr?.code === '23505' &&
-      (pgErr.constraint === 'idx_setlists_single_active' || pgErr.message?.includes('idx_setlists_single_active'))
+      (pgErr.constraint === 'idx_setlists_single_active' || combinedMessage.includes('idx_setlists_single_active'))
     ) {
       const [existingActive] = await this.db
         .select({ title: setlists.title })

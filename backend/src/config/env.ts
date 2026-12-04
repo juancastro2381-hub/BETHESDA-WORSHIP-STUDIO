@@ -26,6 +26,13 @@ export function findDotenvPath(startDir: string = __dirname): string | null {
     if (fs.existsSync(backendEnvCandidate)) {
       return backendEnvCandidate;
     }
+    // Detener la búsqueda ascendente al alcanzar un marcador de raíz de workspace/paquete
+    if (
+      fs.existsSync(path.join(currentDir, 'package.json')) ||
+      fs.existsSync(path.join(currentDir, '.git'))
+    ) {
+      break;
+    }
     const parentDir = path.dirname(currentDir);
     if (parentDir === currentDir) break;
     currentDir = parentDir;
@@ -111,11 +118,15 @@ const envSchema = z
     STORAGE_SIGNING_SECRET: z
       .string()
       .min(32, 'STORAGE_SIGNING_SECRET debe tener al menos 32 caracteres (256 bits) para HMAC-SHA256'),
+
+    // GATE 5 Track A (A6 & A8): Control explícito de Swagger y migraciones en producción
+    SWAGGER_ENABLED: parseEnvBoolean(false),
+    AUTO_RUN_MIGRATIONS: parseEnvBoolean(false),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'test' && !data.TEST_DATABASE_URL) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'TEST_DATABASE_URL es obligatoria cuando NODE_ENV es "test".',
         path: ['TEST_DATABASE_URL'],
       });
@@ -127,7 +138,7 @@ export type Env = z.infer<typeof envSchema>;
 function parseEnv(): Env {
   const result = envSchema.safeParse(process.env);
   if (!result.success) {
-    console.error('❌ Error fatal de configuración de variables de entorno:', result.error.format());
+    console.error('❌ Error fatal de configuración de variables de entorno:', z.treeifyError(result.error));
     throw new Error('Configuración de entorno inválida.');
   }
   return result.data;

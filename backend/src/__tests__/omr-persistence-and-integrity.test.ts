@@ -1679,9 +1679,14 @@ describe('Fase 1A-R3 — Integridad Musical OMR, Inmutabilidad de Auditoría, Tr
             sql`UPDATE omr_audit_history SET reason = 'Manipulado' WHERE proposal_id = ${proposal.proposalId}`
           );
         },
-        (err: any) =>
-          err.message.includes('OMR audit history is strictly immutable') ||
-          err.code === '55000'
+        (err: any) => {
+          const raw = err?.cause ?? err;
+          return (
+            String(raw?.message ?? err?.message ?? '').includes('OMR audit history is strictly immutable') ||
+            raw?.code === '55000' ||
+            err?.code === '55000'
+          );
+        }
       );
     } finally {
       await db.execute(sql`RESET app.allow_audit_cleanup`);
@@ -1711,9 +1716,14 @@ describe('Fase 1A-R3 — Integridad Musical OMR, Inmutabilidad de Auditoría, Tr
             sql`DELETE FROM omr_audit_history WHERE proposal_id = ${proposal.proposalId}`
           );
         },
-        (err: any) =>
-          err.message.includes('OMR audit history is strictly immutable') ||
-          err.code === '55000'
+        (err: any) => {
+          const raw = err?.cause ?? err;
+          return (
+            String(raw?.message ?? err?.message ?? '').includes('OMR audit history is strictly immutable') ||
+            raw?.code === '55000' ||
+            err?.code === '55000'
+          );
+        }
       );
     } finally {
       await db.execute(sql`RESET app.allow_audit_cleanup`);
@@ -2095,11 +2105,17 @@ describe('Fase 1A-R3 — Integridad Musical OMR, Inmutabilidad de Auditoría, Tr
       async () => {
         await db.delete(songs).where(eq(songs.id, committed.song.id));
       },
-      (err: any) =>
-        err.message.includes('violates RESTRICT setting') ||
-        err.message.includes('foreign key constraint') ||
-        err.code === '23001' ||
-        err.code === '23503'
+      (err: any) => {
+        const raw = err?.cause ?? err;
+        const msg = `${String(raw?.message ?? '')} ${String(err?.message ?? '')}`;
+        const code = raw?.code ?? err?.code;
+        return (
+          msg.includes('violates RESTRICT setting') ||
+          msg.includes('foreign key constraint') ||
+          code === '23001' ||
+          code === '23503'
+        );
+      }
     );
   });
 

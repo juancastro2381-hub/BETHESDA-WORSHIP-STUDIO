@@ -7,9 +7,7 @@ import { z } from 'zod';
 import { WorshipServiceStatusEnum } from '../../../domain/worship-service-types.ts';
 
 export const WorshipServiceStatusSchema = z.enum(WorshipServiceStatusEnum, {
-  errorMap: () => ({
-    message: "El estado debe ser uno de: 'DRAFT', 'UPCOMING', 'ACTIVE', 'COMPLETED', 'ARCHIVED'",
-  }),
+  error: "El estado debe ser uno de: 'DRAFT', 'UPCOMING', 'ACTIVE', 'COMPLETED', 'ARCHIVED'",
 });
 
 export const WorshipServiceIdParamSchema = z.object({

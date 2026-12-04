@@ -1,13 +1,16 @@
 /**
  * @file document-service.ts
  * @description Servicio de aplicación para la gestión de documentos visuales (PDF, PNG, JPG, WEBP, TIFF) (Fase B).
- * Implementa inspección, validación, almacenamiento seguro y persistencia canónica en modo Atril Visual.
+ * Implementa inspección, validación, almacenamiento seguro, persistencia durable en `visual_documents`
+ * y control estricto de propiedad Anti-IDOR.
  */
 
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { type IDocumentStorageProvider } from '../domain/documents/document-storage-provider.ts';
 import {
+  DEFAULT_MAX_DOCUMENT_FILE_SIZE_BYTES,
+  type DocumentDetectedFormat,
   type DocumentInspectionResult,
   type DocumentMetadata,
 } from '../domain/documents/document-types.ts';
@@ -16,13 +19,25 @@ import {
   validateDocumentFileSignature,
 } from '../domain/documents/document-validation.ts';
 import { extractPdfPageCount } from '../domain/documents/pdf-utils.ts';
-import { NotFoundError, ValidationError } from '../domain/errors.ts';
+import { ForbiddenError, NotFoundError, ValidationError } from '../domain/errors.ts';
 import { type SongService } from './song-service.ts';
 import { type SongWithVersion } from '../repositories/song-repository.ts';
+import {
+  DrizzleVisualDocumentRepository,
+  type IVisualDocumentRepository,
+} from '../repositories/visual-document-repository.ts';
+import { type VisualDocumentRow } from '../db/schema.ts';
+import { type UserRole } from '../domain/auth-types.ts';
 import { CanonicalMusicPayload, Timeline } from '@bethesda/music-core/canonical-model';
 import { ChordProImporter } from '@bethesda/music-core/ingestion';
 import { CanonicalSerializer } from '../domain/canonical-serializer.ts';
-import { PdfTextExtractor, type ExtractedDocument } from '../domain/documents/pdf-text-extractor.ts';
+import { PdfTextExtractor } from '../domain/documents/pdf-text-extractor.ts';
+
+export interface DocumentActor {
+  readonly sub: string;
+  readonly role: UserRole | string;
+}
+
 export interface InspectDocumentParams {
   readonly buffer: Buffer;
   readonly filename: string;
@@ -38,27 +53,80 @@ export interface ImportVisualDocumentSongParams {
   readonly title?: string | undefined;
   readonly artist?: string | undefined;
   readonly userId?: string | undefined;
+  readonly actor?: DocumentActor | undefined;
+}
+
+export interface ConvertSongFromDocumentParams {
+  readonly storageKey: string;
+  readonly pageNumber: number;
+  readonly title: string;
+  readonly artist?: string | null | undefined;
+  readonly key?: string | undefined;
+  readonly targetFormat: 'SHEET_MUSIC' | 'CHORDS_WITH_LYRICS' | 'LYRICS_ONLY' | 'TABLATURE';
+  readonly chordProContent: string;
+  readonly lyricsOnlyContent?: string | null | undefined;
+  readonly userId?: string | undefined;
+  readonly actor?: DocumentActor | undefined;
 }
 
 export class DocumentService {
   private readonly storageProvider: IDocumentStorageProvider;
   private readonly songService: SongService;
   private readonly maxFileSizeBytes: number;
-  private readonly registeredDocuments: Map<string, DocumentMetadata>;
+  private readonly visualDocumentRepo: IVisualDocumentRepository;
 
   public constructor(
     storageProvider: IDocumentStorageProvider,
     songService: SongService,
-    maxFileSizeBytes: number = 15 * 1024 * 1024
+    maxFileSizeBytes: number = DEFAULT_MAX_DOCUMENT_FILE_SIZE_BYTES,
+    visualDocumentRepo: IVisualDocumentRepository = new DrizzleVisualDocumentRepository()
   ) {
     this.storageProvider = storageProvider;
     this.songService = songService;
     this.maxFileSizeBytes = maxFileSizeBytes;
-    this.registeredDocuments = new Map();
+    this.visualDocumentRepo = visualDocumentRepo;
   }
 
   /**
-   * Inspecciona, valida firmas binarias y almacena con seguridad un documento visual.
+   * Guardia explícito Anti-IDOR de propiedad sobre un registro de `visual_documents`.
+   * Permite acceso únicamente al propietario (`doc.uploadedByUserId === actor.sub`) o a `ADMIN` / `SUPER_ADMIN`.
+   * Deniega por defecto si `uploadedByUserId` es null (salvo `ADMIN`/`SUPER_ADMIN`).
+   */
+  public assertDocumentAccess(
+    doc: VisualDocumentRow | null | undefined,
+    actor: DocumentActor | null | undefined,
+    resourceIdentifier?: string
+  ): VisualDocumentRow {
+    if (!doc) {
+      throw new NotFoundError('Documento visual', resourceIdentifier);
+    }
+
+    if (!actor || !actor.sub) {
+      throw new ForbiddenError('Acceso denegado: se requiere autenticación para operar sobre este documento.');
+    }
+
+    if (actor.role === 'ADMIN' || actor.role === 'SUPER_ADMIN') {
+      return doc;
+    }
+
+    if (doc.uploadedByUserId !== null && doc.uploadedByUserId === actor.sub) {
+      return doc;
+    }
+
+    throw new ForbiddenError(
+      'No tiene autorización para acceder o modificar un documento visual registrado por otro usuario.'
+    );
+  }
+
+  private resolveActor(actor?: DocumentActor, userId?: string): DocumentActor | undefined {
+    if (actor) return actor;
+    if (userId) return { sub: userId, role: 'USER' };
+    return undefined;
+  }
+
+  /**
+   * Inspecciona, valida firmas binarias, almacena físicamente y persiste de forma durable en `visual_documents`.
+   * Si la inserción en PostgreSQL falla, elimina el archivo físico recién guardado para evitar huérfanos.
    */
   public async inspectAndStoreDocument(
     params: InspectDocumentParams
@@ -77,55 +145,80 @@ export class DocumentService {
 
     // 3. Almacenar físicamente con UUID único y calcular SHA-256
     const saveResult = await this.storageProvider.save(safeFilename, buffer);
-    const documentId = crypto.randomUUID();
     const pageCount = detectedFormat === 'PDF' ? extractPdfPageCount(buffer) : 1;
 
-    const metadata: DocumentMetadata = {
-      documentId,
-      filename: safeFilename,
-      storageKey: saveResult.storageKey,
-      mimeType,
-      fileSizeBytes: saveResult.fileSizeBytes,
-      checksumSha256: saveResult.checksumSha256,
-      detectedFormat,
-      isVisualOnly: true,
-      uploadedAt: new Date().toISOString(),
-      uploadedByUserId: userId,
-      pageCount,
-    };
+    try {
+      const row = await this.visualDocumentRepo.create({
+        storageKey: saveResult.storageKey,
+        filename: safeFilename,
+        mimeType,
+        fileSizeBytes: saveResult.fileSizeBytes,
+        checksumSha256: saveResult.checksumSha256,
+        detectedFormat,
+        pageCount,
+        uploadedByUserId: userId ?? null,
+      });
 
-    this.registeredDocuments.set(documentId, metadata);
+      return {
+        documentId: row.id,
+        filename: row.filename,
+        storageKey: row.storageKey,
+        mimeType: row.mimeType,
+        fileSizeBytes: row.fileSizeBytes,
+        checksumSha256: row.checksumSha256,
+        detectedFormat: row.detectedFormat as DocumentDetectedFormat,
+        isVisualOnly: true,
+        uploadedAt: row.createdAt.toISOString(),
+        pageCount: row.pageCount ?? pageCount,
+      };
+    } catch (error) {
+      // Compensación atómica: eliminar el archivo físico si falla la persistencia en PostgreSQL
+      await this.storageProvider.delete(saveResult.storageKey).catch(() => {});
+      throw error;
+    }
+  }
+
+  /**
+   * Obtiene los metadatos persistidos de un documento por su ID registrado.
+   */
+  public async getDocumentMetadata(documentId: string): Promise<DocumentMetadata | undefined> {
+    const row = await this.visualDocumentRepo.findById(documentId);
+    if (!row) return undefined;
 
     return {
-      documentId: metadata.documentId,
-      filename: metadata.filename,
-      storageKey: metadata.storageKey,
-      mimeType: metadata.mimeType,
-      fileSizeBytes: metadata.fileSizeBytes,
-      checksumSha256: metadata.checksumSha256,
-      detectedFormat: metadata.detectedFormat,
+      documentId: row.id,
+      filename: row.filename,
+      storageKey: row.storageKey,
+      mimeType: row.mimeType,
+      fileSizeBytes: row.fileSizeBytes,
+      checksumSha256: row.checksumSha256,
+      detectedFormat: row.detectedFormat as DocumentDetectedFormat,
       isVisualOnly: true,
-      uploadedAt: metadata.uploadedAt,
-      pageCount,
+      uploadedAt: row.createdAt.toISOString(),
+      uploadedByUserId: row.uploadedByUserId ?? undefined,
+      pageCount: row.pageCount ?? undefined,
     };
   }
 
   /**
-   * Obtiene los metadatos de un documento por su ID registrado.
+   * Obtiene el contenido binario de un documento almacenado para streaming o descarga,
+   * validando propiedad Anti-IDOR cuando se proporciona `actor`.
    */
-  public getDocumentMetadata(documentId: string): DocumentMetadata | undefined {
-    return this.registeredDocuments.get(documentId);
-  }
-
-  /**
-   * Obtiene el contenido binario de un documento almacenado para streaming o descarga.
-   */
-  public async getDocumentFile(storageKey: string): Promise<{
+  public async getDocumentFile(
+    storageKey: string,
+    actor?: DocumentActor
+  ): Promise<{
     buffer: Buffer;
     fileSizeBytes: number;
     checksumSha256: string;
   }> {
-    const safePath = this.storageProvider.resolveSafePath(storageKey);
+    this.storageProvider.resolveSafePath(storageKey);
+
+    if (actor !== undefined) {
+      const doc = await this.visualDocumentRepo.findByStorageKey(storageKey);
+      this.assertDocumentAccess(doc, actor, storageKey);
+    }
+
     const exists = await this.storageProvider.exists(storageKey);
     if (!exists) {
       throw new NotFoundError('Documento físico', storageKey);
@@ -142,13 +235,22 @@ export class DocumentService {
   }
 
   /**
-   * Persiste un documento visual como canción en el catálogo musical canónico.
+   * Persiste un documento visual como canción en el catálogo musical canónico y lo vincula en `visual_documents`.
    * CERO invención de notas: se inicializa un CanonicalMusicPayload limpio en modo visual.
    */
   public async importVisualDocumentSong(
     params: ImportVisualDocumentSongParams
   ): Promise<SongWithVersion> {
     const { storageKey, filename, mimeType, title, artist } = params;
+
+    this.storageProvider.resolveSafePath(storageKey);
+    const doc = await this.visualDocumentRepo.findByStorageKey(storageKey);
+    if (!doc) {
+      throw new NotFoundError('Archivo fuente del documento', storageKey);
+    }
+
+    const effectiveActor = this.resolveActor(params.actor, params.userId);
+    this.assertDocumentAccess(doc, effectiveActor, storageKey);
 
     const exists = await this.storageProvider.exists(storageKey);
     if (!exists) {
@@ -165,7 +267,7 @@ export class DocumentService {
     const finalTitle = (title && title.trim()) || baseName || 'Partitura Visual';
 
     // Obtener metadatos del archivo para el registro de procedencia
-    const fileData = await this.getDocumentFile(storageKey);
+    const fileData = await this.getDocumentFile(storageKey, effectiveActor);
     const pageCount = isPdf ? extractPdfPageCount(fileData.buffer) : 1;
 
     // Crear CanonicalMusicPayload limpio (0 notas, 0 acordes inventados)
@@ -228,19 +330,28 @@ export class DocumentService {
       },
     });
 
+    await this.visualDocumentRepo.linkToSong(storageKey, created.song.id);
+
     return created;
   }
 
   /**
    * Analiza un documento almacenado y extrae canciones, acordes, letras y tablaturas estructuradas.
    */
-  public async analyzeDocument(storageKey: string): Promise<{
+  public async analyzeDocument(
+    storageKey: string,
+    actor?: DocumentActor
+  ): Promise<{
     storageKey: string;
     totalPages: number;
     songs: any[];
     rawPagesText: any[];
   }> {
-    const fileData = await this.getDocumentFile(storageKey);
+    this.storageProvider.resolveSafePath(storageKey);
+    const doc = await this.visualDocumentRepo.findByStorageKey(storageKey);
+    this.assertDocumentAccess(doc, actor, storageKey);
+
+    const fileData = await this.getDocumentFile(storageKey, actor);
     const ext = path.extname(storageKey).toLowerCase();
 
     if (ext === '.pdf') {
@@ -265,21 +376,16 @@ export class DocumentService {
    * Convierte y persiste una canción extraída hacia el catálogo de base de datos
    * en el formato de atril seleccionado por el músico.
    */
-  public async convertAndSaveSong(params: {
-    storageKey: string;
-    pageNumber: number;
-    title: string;
-    artist?: string | null | undefined;
-    key?: string | undefined;
-    targetFormat: 'SHEET_MUSIC' | 'CHORDS_WITH_LYRICS' | 'LYRICS_ONLY' | 'TABLATURE';
-    chordProContent: string;
-    lyricsOnlyContent?: string | null | undefined;
-    userId?: string | undefined;
-  }): Promise<SongWithVersion> {
+  public async convertAndSaveSong(params: ConvertSongFromDocumentParams): Promise<SongWithVersion> {
     const { storageKey, pageNumber, title, artist, key, targetFormat, chordProContent, lyricsOnlyContent } = params;
 
-    // Verificar existencia del archivo físico
-    const fileData = await this.getDocumentFile(storageKey);
+    this.storageProvider.resolveSafePath(storageKey);
+    const doc = await this.visualDocumentRepo.findByStorageKey(storageKey);
+    const effectiveActor = this.resolveActor(params.actor, params.userId);
+    this.assertDocumentAccess(doc, effectiveActor, storageKey);
+
+    // Verificar existencia del archivo físico y propiedad
+    await this.getDocumentFile(storageKey, effectiveActor);
 
     // Invariante estricto: CERO fabricación de notas. La partitura tradicional requiere pentagramas/notas melódicas
     if (targetFormat === 'SHEET_MUSIC') {
@@ -339,5 +445,26 @@ export class DocumentService {
     });
 
     return created;
+  }
+
+  /**
+   * Alias de compatibilidad para conversión de canciones desde documentos visuales.
+   */
+  public async convertSongFromDocument(params: ConvertSongFromDocumentParams): Promise<SongWithVersion> {
+    return this.convertAndSaveSong(params);
+  }
+
+  /**
+   * Elimina un documento visual de PostgreSQL (`visual_documents`) y del almacenamiento físico
+   * aplicando validación estricta de propiedad Anti-IDOR.
+   */
+  public async deleteDocument(storageKey: string, actor: DocumentActor): Promise<boolean> {
+    this.storageProvider.resolveSafePath(storageKey);
+    const doc = await this.visualDocumentRepo.findByStorageKey(storageKey);
+    this.assertDocumentAccess(doc, actor, storageKey);
+
+    const dbDeleted = await this.visualDocumentRepo.deleteByStorageKey(storageKey);
+    const fileDeleted = await this.storageProvider.delete(storageKey);
+    return dbDeleted || fileDeleted;
   }
 }

@@ -10,7 +10,7 @@ import helmet from '@fastify/helmet';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import sensible from '@fastify/sensible';
-import { env } from './config/env.ts';
+import { env, type Env } from './config/env.ts';
 import { errorHandler } from './interfaces/http/error-handler.ts';
 import { healthRoutes } from './interfaces/http/routes/health.routes.ts';
 import { songRoutes } from './interfaces/http/routes/song.routes.ts';
@@ -31,7 +31,16 @@ import { JwtTokenService } from './application/token-service.ts';
 import { DrizzleUserRepository } from './repositories/user-repository.ts';
 import { AuthGuard } from './interfaces/http/middlewares/auth-middleware.ts';
 
-export async function buildApp(): Promise<FastifyInstance> {
+export interface BuildAppOptions {
+  readonly nodeEnv?: Env['NODE_ENV'] | undefined;
+  readonly swaggerEnabled?: boolean | undefined;
+}
+
+export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
+  const effectiveNodeEnv = options.nodeEnv ?? env.NODE_ENV;
+  const effectiveSwaggerEnabled = options.swaggerEnabled ?? env.SWAGGER_ENABLED;
+  const isProduction = effectiveNodeEnv === 'production';
+
   const fastify = Fastify({
     logger: {
       level: env.LOG_LEVEL,
@@ -53,7 +62,7 @@ export async function buildApp(): Promise<FastifyInstance> {
         imgSrc: ["'self'", 'data:', 'blob:'],
       },
     },
-    hsts: env.NODE_ENV === 'production' ? { maxAge: 31536000, includeSubDomains: true } : false,
+    hsts: isProduction ? { maxAge: 31536000, includeSubDomains: true } : false,
     frameguard: { action: 'deny' },
     noSniff: true,
   });
@@ -68,7 +77,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await fastify.register(cors, {
     origin: (origin, cb) => {
       // Permitir solicitudes sin origin (como herramientas internas, curl, pruebas) o el origin configurado
-      if (!origin || origin === env.CORS_ORIGIN || env.NODE_ENV !== 'production') {
+      if (!origin || origin === env.CORS_ORIGIN || !isProduction) {
         cb(null, true);
         return;
       }
@@ -78,47 +87,60 @@ export async function buildApp(): Promise<FastifyInstance> {
     credentials: true,
   });
 
-  // 4. OpenAPI / Swagger Documentation
-  await fastify.register(swagger, {
-    openapi: {
-      info: {
-        title: 'Bethesda Worship Studio — API de Persistencia Canónica y Seguridad RBAC',
-        description:
-          'API RESTful v1 para la persistencia, versionamiento, catálogo musical, autenticación y control de acceso basado en roles.',
-        version: '1.0.0',
-        contact: {
-          name: 'Iglesia Cristiana Bethesda — Madrid, Cundinamarca',
-        },
-      },
-      servers: [
-        {
-          url: `http://localhost:${env.PORT}`,
-          description: 'Servidor Local de Desarrollo',
-        },
-      ],
-      tags: [
-        { name: 'health', description: 'Diagnóstico de conectividad y estado del servicio' },
-        { name: 'auth', description: 'Autenticación, sesiones HttpOnly, recuperación e invitaciones' },
-        { name: 'users', description: 'Gestión y asignación de roles de usuarios (RBAC)' },
-        { name: 'songs', description: 'Gestión de canciones maestras, versiones y fuentes' },
-        { name: 'setlists', description: 'Gestión de setlists, momentos litúrgicos y flujo de culto' },
-      ],
-    },
-  });
-
-  await fastify.register(swaggerUi, {
-    routePrefix: '/documentation',
-    uiConfig: {
-      docExpansion: 'list',
-      deepLinking: true,
-    },
-  });
-
-  // 5. Hook de Autenticación Contextual
+  // 4. Instanciación de AuthGuard (usado también para proteger Swagger en producción si se habilita)
   const tokenService = new JwtTokenService(env.JWT_SECRET, env.JWT_ACCESS_EXPIRES_IN);
   const userRepo = new DrizzleUserRepository();
   const authGuard = new AuthGuard(tokenService, userRepo);
 
+  // 5. OpenAPI / Swagger Documentation (deshabilitado en producción salvo SWAGGER_ENABLED=true con RBAC ADMIN/SUPER_ADMIN)
+  if (!isProduction || effectiveSwaggerEnabled) {
+    await fastify.register(swagger, {
+      openapi: {
+        info: {
+          title: 'Bethesda Worship Studio — API de Persistencia Canónica y Seguridad RBAC',
+          description:
+            'API RESTful v1 para la persistencia, versionamiento, catálogo musical, autenticación y control de acceso basado en roles.',
+          version: '1.0.0',
+          contact: {
+            name: 'Iglesia Cristiana Bethesda — Madrid, Cundinamarca',
+          },
+        },
+        servers: [
+          {
+            url: `http://localhost:${env.PORT}`,
+            description: 'Servidor Local de Desarrollo',
+          },
+        ],
+        tags: [
+          { name: 'health', description: 'Diagnóstico de conectividad y estado del servicio' },
+          { name: 'auth', description: 'Autenticación, sesiones HttpOnly, recuperación e invitaciones' },
+          { name: 'users', description: 'Gestión y asignación de roles de usuarios (RBAC)' },
+          { name: 'songs', description: 'Gestión de canciones maestras, versiones y fuentes' },
+          { name: 'setlists', description: 'Gestión de setlists, momentos litúrgicos y flujo de culto' },
+        ],
+      },
+    });
+
+    if (isProduction) {
+      const requireDocsAdmin = authGuard.requireRole(['ADMIN', 'SUPER_ADMIN'], true);
+      fastify.addHook('onRequest', async (request, reply) => {
+        const pathname = (request.url.split('?')[0] ?? '').toLowerCase();
+        if (pathname === '/documentation' || pathname.startsWith('/documentation/')) {
+          await requireDocsAdmin(request, reply);
+        }
+      });
+    }
+
+    await fastify.register(swaggerUi, {
+      routePrefix: '/documentation',
+      uiConfig: {
+        docExpansion: 'list',
+        deepLinking: true,
+      },
+    });
+  }
+
+  // 6. Hook de Autenticación Contextual
   fastify.addHook('onRequest', async (request, reply) => {
     // Si viene encabezado de autorización, extraer usuario sin bloquear si es opcional
     try {

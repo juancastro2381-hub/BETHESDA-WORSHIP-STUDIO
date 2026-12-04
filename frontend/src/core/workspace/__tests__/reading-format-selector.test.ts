@@ -602,4 +602,38 @@ describe('Reading Formats & Musician View Preferences Suite (Fase 3A — WP-03 /
     assert.ok(viewResult.isProjectionValid);
     assert.equal(JSON.stringify(originalSong.toJSON()), songSnapshot, 'La canción canónica NO debe mutar');
   });
+
+  it('B6: computeFormatDefinitions aligns LYRICS_ONLY local fallback with unalignedLyrics metadata', () => {
+    const vocal = instrumentRegistry.getOrThrow('lead_vocal');
+    const base = GOLDEN_SCENARIO_PRESETS.SCENARIO_A.canonicalSongFactory();
+    const unalignedSong = new CanonicalMusicPayload({
+      title: 'Letra Sin Alinear',
+      timeline: base.timeline,
+      measures: base.measures.map(
+        (m) =>
+          new Measure({
+            number: m.number,
+            timeSignature: m.timeSignature,
+            keySignature: m.keySignature,
+            startTick: m.startTick,
+            durationTicks: m.durationTicks,
+            voices: [...m.voices],
+            chords: [...m.chords],
+            lyrics: [],
+          })
+      ),
+      metadata: {
+        unalignedLyrics: ['Verso libre sin alineación'],
+        lyricAlignmentStatus: 'UNALIGNED',
+      },
+    });
+
+    const defs = computeFormatDefinitions(unalignedSong, vocal);
+    const lyricsDef = defs.find((d) => d.id === 'LYRICS_ONLY');
+    const chordChartDef = defs.find((d) => d.id === 'CHORD_CHART');
+    assert.ok(lyricsDef);
+    assert.ok(chordChartDef);
+    assert.equal(lyricsDef.isAvailable, true, 'LYRICS_ONLY debe habilitarse cuando existen unalignedLyrics');
+    assert.equal(chordChartDef.isAvailable, false, 'CHORD_CHART debe seguir bloqueado sin alineación');
+  });
 });

@@ -197,7 +197,25 @@ export class MusicXmlImporter implements MusicImporter {
           const keyEl = attrsEl.child('key');
           if (keyEl) {
             const fifths = keyEl.childInt('fifths') ?? 0;
-            const mode = keyEl.childText('mode')?.toLowerCase() === 'minor' ? 'NATURAL_MINOR' : 'MAJOR';
+            const rawMode = keyEl.childText('mode')?.trim().toLowerCase();
+            let mode: 'MAJOR' | 'NATURAL_MINOR' = 'MAJOR';
+            if (
+              rawMode === 'minor' ||
+              rawMode === 'natural_minor' ||
+              rawMode === 'harmonic_minor' ||
+              rawMode === 'melodic_minor' ||
+              rawMode === 'aeolian'
+            ) {
+              mode = 'NATURAL_MINOR';
+            } else if (!rawMode || rawMode === 'major' || rawMode === 'ionian') {
+              mode = 'MAJOR';
+            } else {
+              diagnostics.addWarning(
+                'UNSUPPORTED_KEY_MODE',
+                `Modo de armadura MusicXML no soportado ('${rawMode}') en compás ${measureNum}. Se normaliza a 'MAJOR'.`,
+                { measureNumber: measureNum }
+              );
+            }
             try {
               const keySig = new KeySignature(fifths);
               const tonic = this.deduceTonicFromFifths(fifths, mode === 'MAJOR');

@@ -31,7 +31,7 @@ const IngestionUploadBodySchema = z.object({
   filename: z.string().min(1, 'El nombre de archivo es obligatorio').max(255),
   mimeType: z.string().min(1, 'El tipo MIME es obligatorio').max(128).optional(),
   sourceType: z
-    .enum(['MUSICXML', 'MIDI', 'CHORDPRO', 'PDF_SCORE', 'IMAGE_SCORE', 'AUDIO'])
+    .enum(['MUSICXML', 'MIDI', 'CHORDPRO', 'PDF_SCORE', 'IMAGE_SCORE', 'AUDIO', 'TABLATURE'])
     .optional(),
   title: z.string().min(1).max(255).optional(),
   artist: z.string().max(255).optional(),

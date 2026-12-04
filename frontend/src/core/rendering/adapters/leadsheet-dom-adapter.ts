@@ -123,16 +123,24 @@ export class LeadSheetDomAdapter extends BaseMusicRenderer<LeadSheetData> {
         ? `${measure.timeSignature.numerator}/${measure.timeSignature.denominator}`
         : '—';
 
-      const chordsData = includeChords
+      const measureStartTick = measure.startTick ?? 0;
+      const chordsWithOffset = includeChords
         ? measure.chords.map((c) => ({
             startTick: c.startTick,
+            relativeTickOffset: c.startTick !== null ? c.startTick - measureStartTick : null,
             symbol: c.displayString,
             soundingSymbol: c.soundingDisplayString,
             fingeringSymbol: c.fingeringChord.toString(view.viewPreference.chordNotationSystem),
           }))
         : [];
+      const chordsData = chordsWithOffset.map(({ startTick, symbol, soundingSymbol, fingeringSymbol }) => ({
+        startTick,
+        symbol,
+        soundingSymbol,
+        fingeringSymbol,
+      }));
 
-      // Alinear acordes con sílabas (en modo LYRICS_ONLY no incluir cifrado armónico)
+      // Alinear acordes con sílabas usando offset relativo al compás (en modo LYRICS_ONLY no incluir cifrado armónico)
       const tokens: LeadSheetTokenData[] = [];
       const sortedLyrics = [...measure.lyrics].sort((a, b) => a.sequenceNumber - b.sequenceNumber);
 
@@ -142,7 +150,9 @@ export class LeadSheetDomAdapter extends BaseMusicRenderer<LeadSheetData> {
             ? lyr.chordAbove.toString(view.viewPreference.chordNotationSystem)
             : undefined;
         if (includeChords && !chordSymbol && lyr.tickOffset !== null) {
-          const chordAtTick = chordsData.find((c) => c.startTick !== null && c.startTick === lyr.tickOffset);
+          const chordAtTick = chordsWithOffset.find(
+            (c) => c.relativeTickOffset !== null && c.relativeTickOffset === lyr.tickOffset
+          );
           chordSymbol = chordAtTick?.symbol;
         }
         tokens.push({
@@ -154,16 +164,16 @@ export class LeadSheetDomAdapter extends BaseMusicRenderer<LeadSheetData> {
       }
 
       if (includeChords) {
-        for (const ch of chordsData) {
+        for (const ch of chordsWithOffset) {
           const alreadyInToken = tokens.some((t) =>
-            (ch.startTick !== null && t.tickOffset === ch.startTick && t.chord === ch.symbol) ||
-            (ch.startTick === null && t.chord === ch.symbol)
+            (ch.relativeTickOffset !== null && t.tickOffset === ch.relativeTickOffset && t.chord === ch.symbol) ||
+            (ch.relativeTickOffset === null && t.chord === ch.symbol)
           );
           if (!alreadyInToken) {
             tokens.push({
               chord: ch.symbol,
               isHyphenated: false,
-              tickOffset: ch.startTick,
+              tickOffset: ch.relativeTickOffset,
             });
           }
         }

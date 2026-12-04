@@ -1059,26 +1059,32 @@ export class MusicalContentCompletionService {
     const importedTotalMeasures = imported.measures.length;
     const totalMeasures = Math.max(base.measures.length, importedTotalMeasures);
     const mergedMeasures: Measure[] = [];
-    let runningTick: number | null = 0;
+    const resolvedMeter =
+      base.measures.find((m) => m.timeSignature !== null)?.timeSignature ??
+      imported.measures.find((m) => m.timeSignature !== null)?.timeSignature ??
+      null;
+    const hasResolvedTimingBase =
+      resolvedMeter !== null ||
+      base.measures.some((m) => m.startTick !== null || m.durationTicks !== null) ||
+      imported.measures.some((m) => m.startTick !== null || m.durationTicks !== null);
+    let runningTick: number | null = hasResolvedTimingBase ? 0 : null;
     let idSeq = 1;
 
     for (let i = 0; i < totalMeasures; i++) {
       const mNum = i + 1;
       const baseM = base.measures[i];
       const impM = imported.measures[i];
-      const timeSig =
-        baseM?.timeSignature ??
-        impM?.timeSignature ??
-        (i === 0 ? new TimeSignature(4, 4) : null);
+      const timeSig = baseM?.timeSignature ?? impM?.timeSignature ?? null;
       const keySig = baseM?.keySignature ?? impM?.keySignature ?? null;
-      const durationTicks =
+      const meterForDuration = timeSig ?? resolvedMeter;
+      const durationTicks: number | null =
         baseM?.durationTicks ??
         impM?.durationTicks ??
-        (timeSig ? timeSig.calculateMeasureDurationTicks() : 1920);
+        (meterForDuration ? meterForDuration.calculateMeasureDurationTicks() : null);
       const measureStartTick = runningTick;
 
       const newVoices: Voice[] = [];
-      if (impM && impM.voices.length > 0 && durationTicks !== null) {
+      if (impM && impM.voices.length > 0) {
         const impStartBase = impM.startTick ?? 0;
         for (const v of impM.voices) {
           const adjustedEvents: Array<Note | Rest> = [];
@@ -1086,14 +1092,17 @@ export class MusicalContentCompletionService {
             let relTick: number | null = null;
             if (ev.startTick !== null) {
               relTick = Math.max(0, ev.startTick - impStartBase);
-              if (relTick >= durationTicks) {
+              if (durationTicks !== null && relTick >= durationTicks) {
                 relTick = Math.max(0, durationTicks - (ev.durationTicks ?? 120));
               }
             }
             const adjStart =
               measureStartTick !== null && relTick !== null ? measureStartTick + relTick : null;
             const safeDur =
-              ev.durationTicks !== null && relTick !== null && relTick + ev.durationTicks > durationTicks
+              durationTicks !== null &&
+              ev.durationTicks !== null &&
+              relTick !== null &&
+              relTick + ev.durationTicks > durationTicks
                 ? Math.max(1, durationTicks - relTick)
                 : ev.durationTicks;
 
@@ -1143,7 +1152,13 @@ export class MusicalContentCompletionService {
                 chord: c.chord,
                 startTick:
                   measureStartTick !== null && c.startTick !== null && impM.startTick !== null
-                    ? measureStartTick + Math.max(0, Math.min(durationTicks - 1, c.startTick - impM.startTick))
+                    ? measureStartTick +
+                      Math.max(
+                        0,
+                        durationTicks !== null
+                          ? Math.min(durationTicks - 1, c.startTick - impM.startTick)
+                          : c.startTick - impM.startTick
+                      )
                     : null,
                 measureNumber: mNum,
                 voice: c.voice,
@@ -1167,7 +1182,10 @@ export class MusicalContentCompletionService {
                 measureNumber: mNum,
                 tickOffset:
                   l.tickOffset !== null
-                    ? Math.max(0, Math.min(durationTicks - 1, l.tickOffset))
+                    ? Math.max(
+                        0,
+                        durationTicks !== null ? Math.min(durationTicks - 1, l.tickOffset) : l.tickOffset
+                      )
                     : null,
                 sequenceNumber: l.sequenceNumber,
                 chordAbove: l.chordAbove,
@@ -1178,7 +1196,7 @@ export class MusicalContentCompletionService {
       mergedMeasures.push(
         new Measure({
           number: mNum,
-          timeSignature: baseM?.timeSignature ?? impM?.timeSignature ?? null,
+          timeSignature: timeSig,
           keySignature: keySig,
           startTick: measureStartTick,
           durationTicks,
@@ -1202,7 +1220,8 @@ export class MusicalContentCompletionService {
           ? base.timeline.tempoMap
           : imported.timeline.tempoMap,
       measureCount: mergedMeasures.length,
-      totalDurationTicks: runningTick ?? 0,
+      totalDurationTicks: runningTick,
+      isUnmetered: runningTick === null && resolvedMeter === null,
     });
 
     const tracks = [...base.instrumentTracks];
@@ -1235,13 +1254,26 @@ export class MusicalContentCompletionService {
   ): CanonicalMusicPayload {
     const totalMeasures = Math.max(base.measures.length, imported.measures.length);
     const mergedMeasures: Measure[] = [];
-    let runningTick: number | null = 0;
+    const resolvedMeter =
+      base.measures.find((m) => m.timeSignature !== null)?.timeSignature ??
+      imported.measures.find((m) => m.timeSignature !== null)?.timeSignature ??
+      null;
+    const hasResolvedTimingBase =
+      resolvedMeter !== null ||
+      base.measures.some((m) => m.startTick !== null || m.durationTicks !== null) ||
+      imported.measures.some((m) => m.startTick !== null || m.durationTicks !== null);
+    let runningTick: number | null = hasResolvedTimingBase ? 0 : null;
 
     for (let i = 0; i < totalMeasures; i++) {
       const mNum = i + 1;
       const baseM = base.measures[i];
       const impM = imported.measures[i];
-      const durationTicks = baseM?.durationTicks ?? impM?.durationTicks ?? 1920;
+      const timeSig = baseM?.timeSignature ?? impM?.timeSignature ?? null;
+      const meterForDuration = timeSig ?? resolvedMeter;
+      const durationTicks: number | null =
+        baseM?.durationTicks ??
+        impM?.durationTicks ??
+        (meterForDuration ? meterForDuration.calculateMeasureDurationTicks() : null);
       const startTick = runningTick;
 
       const chords: ChordEvent[] = [];
@@ -1249,11 +1281,17 @@ export class MusicalContentCompletionService {
         impM.chords.forEach((c, idx) => {
           const prev = baseM?.chords[idx];
           const sameSymbol = prev && prev.chord.toString('STANDARD') === c.chord.toString('STANDARD');
+          const chordStartTick =
+            startTick !== null && durationTicks !== null
+              ? startTick + Math.min(durationTicks - 1, idx * 480)
+              : startTick !== null && c.startTick !== null
+              ? startTick + Math.max(0, c.startTick - (impM.startTick ?? 0))
+              : null;
           chords.push(
             new ChordEvent({
               id: `cho_ch_${mNum}_${idx + 1}`,
               chord: c.chord,
-              startTick: startTick !== null ? startTick + Math.min(durationTicks - 1, idx * 480) : null,
+              startTick: chordStartTick,
               measureNumber: mNum,
               voice: c.voice,
               ...(sameSymbol && prev?.evidenceStatus
@@ -1273,6 +1311,10 @@ export class MusicalContentCompletionService {
       const lyrics: LyricSyllable[] = [];
       if (impM && impM.lyrics.length > 0) {
         impM.lyrics.forEach((l, lIdx) => {
+          const tickOffset =
+            durationTicks !== null
+              ? Math.min(durationTicks - 1, l.tickOffset ?? lIdx * 120)
+              : l.tickOffset ?? null;
           lyrics.push(
             new LyricSyllable({
               id: `cho_lyr_${mNum}_${lIdx + 1}`,
@@ -1280,7 +1322,7 @@ export class MusicalContentCompletionService {
               isHyphenated: l.isHyphenated,
               boundNoteId: null,
               measureNumber: mNum,
-              tickOffset: Math.min(durationTicks - 1, l.tickOffset ?? lIdx * 120),
+              tickOffset,
               sequenceNumber: l.sequenceNumber,
               chordAbove: l.chordAbove,
             })
@@ -1293,7 +1335,7 @@ export class MusicalContentCompletionService {
       mergedMeasures.push(
         new Measure({
           number: mNum,
-          timeSignature: baseM?.timeSignature ?? impM?.timeSignature ?? null,
+          timeSignature: timeSig,
           keySignature: baseM?.keySignature ?? impM?.keySignature ?? null,
           startTick,
           durationTicks,
@@ -1303,7 +1345,11 @@ export class MusicalContentCompletionService {
         })
       );
 
-      if (runningTick !== null) runningTick += durationTicks;
+      if (runningTick !== null && durationTicks !== null) {
+        runningTick += durationTicks;
+      } else {
+        runningTick = null;
+      }
     }
 
     const timeline = new Timeline({
@@ -1313,7 +1359,8 @@ export class MusicalContentCompletionService {
           ? base.timeline.tempoMap
           : imported.timeline.tempoMap,
       measureCount: mergedMeasures.length,
-      totalDurationTicks: runningTick ?? 0,
+      totalDurationTicks: runningTick,
+      isUnmetered: runningTick === null && resolvedMeter === null,
     });
 
     return new CanonicalMusicPayload({
@@ -1472,13 +1519,21 @@ export class MusicalContentCompletionService {
     const maxAllocMeasure = Math.max(0, ...Array.from(allocationMap.keys()));
     const totalMeasures = Math.max(base.measures.length, maxAllocMeasure);
     const updatedMeasures: Measure[] = [];
-    let runningTick = 0;
+    const resolvedMeter =
+      base.measures.find((m) => m.timeSignature !== null)?.timeSignature ?? null;
+    const hasResolvedTimingBase =
+      resolvedMeter !== null ||
+      base.measures.some((m) => m.startTick !== null || m.durationTicks !== null);
+    let runningTick: number | null = hasResolvedTimingBase ? 0 : null;
     let sylSeq = 1;
 
     for (let i = 0; i < totalMeasures; i++) {
       const mNum = i + 1;
       const baseM = base.measures[i];
-      const durationTicks = baseM?.durationTicks ?? 1920;
+      const meterForDuration = baseM?.timeSignature ?? resolvedMeter;
+      const durationTicks: number | null =
+        baseM?.durationTicks ??
+        (meterForDuration ? meterForDuration.calculateMeasureDurationTicks() : null);
       const startTick = runningTick;
       const lineText = allocationMap.get(mNum);
       const newLyrics: LyricSyllable[] = [];
@@ -1486,10 +1541,13 @@ export class MusicalContentCompletionService {
       if (lineText) {
         const words = lineText.split(/\s+/).filter(Boolean);
         for (let w = 0; w < words.length; w++) {
-          const tickOffset = Math.min(
-            durationTicks - 1,
-            Math.round((w / Math.max(1, words.length)) * Math.max(1, durationTicks - 120))
-          );
+          const tickOffset: number | null =
+            durationTicks !== null
+              ? Math.min(
+                  durationTicks - 1,
+                  Math.round((w / Math.max(1, words.length)) * Math.max(1, durationTicks - 120))
+                )
+              : null;
           const chordAbove =
             w === 0 && baseM?.chords[0]
               ? baseM.chords[0].chord
@@ -1511,7 +1569,7 @@ export class MusicalContentCompletionService {
       updatedMeasures.push(
         new Measure({
           number: mNum,
-          timeSignature: baseM?.timeSignature ?? (i === 0 ? new TimeSignature(4, 4) : null),
+          timeSignature: baseM?.timeSignature ?? null,
           keySignature: baseM?.keySignature ?? null,
           startTick,
           durationTicks,
@@ -1521,7 +1579,11 @@ export class MusicalContentCompletionService {
         })
       );
 
-      runningTick += durationTicks;
+      if (runningTick !== null && durationTicks !== null) {
+        runningTick += durationTicks;
+      } else {
+        runningTick = null;
+      }
     }
 
     // Construir secciones a partir de etiquetas [Verso]/[Coro] solo si base no tenía secciones
@@ -1529,6 +1591,26 @@ export class MusicalContentCompletionService {
     if (sectionsToUse.length === 0 && parsedEntries.some((e) => e.sectionLabel)) {
       let curLabel: string | null = null;
       let startMeasure = 1;
+      const pushSectionSpan = (label: string, secStartMeasure: number, count: number): void => {
+        const secMeasures = updatedMeasures.slice(secStartMeasure - 1, secStartMeasure - 1 + count);
+        const secStartTick = secMeasures[0]?.startTick ?? null;
+        const secHasNullDur = secMeasures.some((m) => m.durationTicks === null);
+        const secDurationTicks = secHasNullDur
+          ? null
+          : secMeasures.reduce((sum, m) => sum + (m.durationTicks ?? 0), 0);
+        sectionsToUse.push(
+          new Section({
+            id: `cmp_sec_${sectionsToUse.length + 1}`,
+            type: label.toLowerCase().includes('coro') ? 'CHORUS' : 'VERSE',
+            label,
+            startMeasure: secStartMeasure,
+            measureCount: count,
+            startTick: secStartTick,
+            durationTicks: secDurationTicks,
+          })
+        );
+      };
+
       for (let idx = 0; idx < parsedEntries.length; idx++) {
         const entry = parsedEntries[idx]!;
         const mNum = idx + 1;
@@ -1539,17 +1621,7 @@ export class MusicalContentCompletionService {
         } else if (lbl !== curLabel) {
           const count = mNum - startMeasure;
           if (count > 0 && mNum - 1 <= updatedMeasures.length) {
-            sectionsToUse.push(
-              new Section({
-                id: `cmp_sec_${sectionsToUse.length + 1}`,
-                type: curLabel.toLowerCase().includes('coro') ? 'CHORUS' : 'VERSE',
-                label: curLabel,
-                startMeasure,
-                measureCount: count,
-                startTick: (startMeasure - 1) * 1920,
-                durationTicks: count * 1920,
-              })
-            );
+            pushSectionSpan(curLabel, startMeasure, count);
           }
           curLabel = lbl;
           startMeasure = mNum;
@@ -1557,17 +1629,7 @@ export class MusicalContentCompletionService {
       }
       if (curLabel !== null && updatedMeasures.length >= startMeasure) {
         const count = updatedMeasures.length - startMeasure + 1;
-        sectionsToUse.push(
-          new Section({
-            id: `cmp_sec_${sectionsToUse.length + 1}`,
-            type: curLabel.toLowerCase().includes('coro') ? 'CHORUS' : 'VERSE',
-            label: curLabel,
-            startMeasure,
-            measureCount: count,
-            startTick: (startMeasure - 1) * 1920,
-            durationTicks: count * 1920,
-          })
-        );
+        pushSectionSpan(curLabel, startMeasure, count);
       }
     }
 
@@ -1576,6 +1638,7 @@ export class MusicalContentCompletionService {
       tempoMap: base.timeline.tempoMap,
       measureCount: updatedMeasures.length,
       totalDurationTicks: runningTick,
+      isUnmetered: runningTick === null && resolvedMeter === null,
     });
 
     return new CanonicalMusicPayload({

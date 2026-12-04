@@ -41,6 +41,7 @@ export interface MpegFrameHeader {
 const MPEG1_L3 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
 const MPEG2_L3 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
 const MPEG1_L2 = [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 0];
+const MPEG2_L2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
 const MPEG1_L1 = [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448, 0];
 const MPEG2_L1 = [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256, 0];
 
@@ -115,7 +116,7 @@ export function parseMpegFrameHeader(bytes: Uint8Array, offset: number): MpegFra
     bitrateKbps = MPEG2_L3[bitrateIdx]!;
     frameLength = Math.floor((72 * bitrateKbps * 1000) / sampleRateHz + padding);
   } else if (layerId === 2) {
-    bitrateKbps = MPEG2_L3[bitrateIdx]!;
+    bitrateKbps = MPEG2_L2[bitrateIdx]!;
     frameLength = Math.floor((144 * bitrateKbps * 1000) / sampleRateHz + padding);
   } else {
     bitrateKbps = MPEG2_L1[bitrateIdx]!;

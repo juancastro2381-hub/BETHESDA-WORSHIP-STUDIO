@@ -156,10 +156,15 @@ export function computeFormatDefinitions(
   const totalNotes = song.measures.reduce((acc, m) => acc + m.getAllNotes().length, 0);
   const totalChords = song.measures.reduce((acc, m) => acc + m.chords.length, 0);
   const totalLyrics = song.measures.reduce((acc, m) => acc + m.lyrics.length, 0);
+  const meta = (song.metadata ?? {}) as Record<string, unknown>;
+  const unalignedLyrics = Array.isArray(meta['unalignedLyrics']) ? meta['unalignedLyrics'] : [];
+  const hasUnalignedLyrics =
+    unalignedLyrics.length > 0 || meta['lyricAlignmentStatus'] === 'UNALIGNED';
 
   const hasNotes = totalNotes > 0;
   const hasChords = totalChords > 0;
   const hasLyrics = totalLyrics > 0;
+  const hasAnyLyrics = hasLyrics || hasUnalignedLyrics;
 
   // 1. Partitura / Pentagrama
   const isGrandStaff = instrumentProfile.isRepresentationSupported('GRAND_STAFF');
@@ -206,12 +211,12 @@ export function computeFormatDefinitions(
   const lyricsEval = options?.serverCapabilities?.LYRICS_ONLY ?? localEvaluations.LYRICS_ONLY;
   const lyricsAvailable = options?.serverCapabilities?.LYRICS_ONLY
     ? lyricsEval.isAvailable && lyricsSupportedByInstrument
-    : lyricsSupportedByInstrument && hasLyrics && lyricsEval.isAvailable;
+    : lyricsSupportedByInstrument && hasAnyLyrics && lyricsEval.isAvailable;
 
   let lyricsUnavailability = '';
-  if (!hasLyrics && !lyricsEval.missingContent.length && lyricsSupportedByInstrument) {
+  if (!hasAnyLyrics && !lyricsEval.missingContent.length && lyricsSupportedByInstrument) {
     lyricsUnavailability = 'La canción no contiene texto lírico.';
-  } else if (!hasLyrics) {
+  } else if (!hasAnyLyrics) {
     lyricsUnavailability = 'La canción no contiene texto lírico.';
   } else if (!lyricsSupportedByInstrument) {
     lyricsUnavailability = `El instrumento "${instrumentProfile.name}" no tiene habilitada capa de letra.`;

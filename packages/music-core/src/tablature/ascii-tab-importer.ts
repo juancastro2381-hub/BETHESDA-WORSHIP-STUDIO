@@ -29,8 +29,11 @@ export class AsciiTabImporter implements MusicImporter {
   public readonly version: string = '1.0.0';
 
   public canHandle(source: string, filename?: string): boolean {
-    if (filename && filename.toLowerCase().trim().endsWith('.tab')) {
-      return true;
+    if (filename) {
+      const lower = filename.toLowerCase().trim();
+      if (lower.endsWith('.tab') || lower.endsWith('.ascii')) {
+        return true;
+      }
     }
 
     if (!source || typeof source !== 'string') {

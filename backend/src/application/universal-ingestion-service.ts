@@ -44,6 +44,7 @@ import type {
 import { MusicXmlIngestionAdapter } from '../domain/ingestion/adapters/musicxml/musicxml-adapter.ts';
 import { MidiIngestionAdapter } from '../domain/ingestion/adapters/midi/midi-adapter.ts';
 import { ChordProIngestionAdapter } from '../domain/ingestion/adapters/chordpro/chordpro-adapter.ts';
+import { TablatureIngestionAdapter } from '../domain/ingestion/adapters/tablature/tablature-ingestion-adapter.ts';
 import { WrittenNotesIngestionAdapter } from '../domain/ingestion/adapters/written-notes/written-notes-adapter.ts';
 import { VisualScoreIngestionAdapter } from '../domain/ingestion/adapters/visual-score/visual-score-adapter.ts';
 import { AudioIngestionAdapter } from '../domain/ingestion/adapters/audio/audio-adapter.ts';
@@ -67,6 +68,7 @@ export class UniversalIngestionService {
     this.registerAdapter(new MusicXmlIngestionAdapter());
     this.registerAdapter(new MidiIngestionAdapter());
     this.registerAdapter(new ChordProIngestionAdapter());
+    this.registerAdapter(new TablatureIngestionAdapter());
     this.registerAdapter(new WrittenNotesIngestionAdapter());
     this.registerAdapter(new VisualScoreIngestionAdapter(this.storageProvider));
     this.registerAdapter(new AudioIngestionAdapter(this.storageProvider));
@@ -254,6 +256,9 @@ export class UniversalIngestionService {
           break;
         case 'CHORDPRO':
           filename = `source_${sourceHash.slice(0, 8)}.cho`;
+          break;
+        case 'TABLATURE':
+          filename = `tab_${sourceHash.slice(0, 8)}.tab`;
           break;
         case 'WRITTEN_NOTES':
           filename = `notes_${sourceHash.slice(0, 8)}.json`;

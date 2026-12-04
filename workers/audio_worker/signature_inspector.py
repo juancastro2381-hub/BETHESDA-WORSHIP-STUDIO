@@ -29,6 +29,7 @@ class AudioSignatureResult:
 _MPEG1_BITRATES_L3 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
 _MPEG2_BITRATES_L3 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0]
 _MPEG1_BITRATES_L2 = [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 0]
+_MPEG2_BITRATES_L2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0]
 _MPEG1_BITRATES_L1 = [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448, 0]
 _MPEG2_BITRATES_L1 = [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256, 0]
 
@@ -83,7 +84,7 @@ def parse_mpeg_frame_header(data: bytes | bytearray | memoryview, offset: int) -
             bitrate = _MPEG2_BITRATES_L3[bitrate_idx]
             frame_len = int((72 * bitrate * 1000) / sample_rate + padding)
         elif layer_id == 2:
-            bitrate = _MPEG2_BITRATES_L3[bitrate_idx]
+            bitrate = _MPEG2_BITRATES_L2[bitrate_idx]
             frame_len = int((144 * bitrate * 1000) / sample_rate + padding)
         else:
             bitrate = _MPEG2_BITRATES_L1[bitrate_idx]
@@ -118,16 +119,16 @@ def _find_first_mpeg_frame(data: bytes | bytearray | memoryview, start: int, max
     return None
 
 
-def _parse_id3v2_size(data: bytes | bytearray | memoryview) -> Optional[int]:
-    """Return total ID3v2 tag byte length (including 10-byte header and optional footer) or None."""
-    if len(data) < 10:
+def _parse_id3v2_size(data: bytes | bytearray | memoryview, offset: int = 0) -> Optional[int]:
+    """Return total ID3v2 tag byte length at `offset` (including 10-byte header and optional footer) or None."""
+    if offset < 0 or offset + 10 > len(data):
         return None
-    if data[0:3] != b"ID3":
+    if data[offset:offset + 3] != b"ID3":
         return None
-    if data[3] == 0xFF or data[4] == 0xFF:
+    if data[offset + 3] == 0xFF or data[offset + 4] == 0xFF:
         return None
-    flags = data[5]
-    s0, s1, s2, s3 = data[6], data[7], data[8], data[9]
+    flags = data[offset + 5]
+    s0, s1, s2, s3 = data[offset + 6], data[offset + 7], data[offset + 8], data[offset + 9]
     if (s0 | s1 | s2 | s3) & 0x80 != 0:
         return None
     tag_size = ((s0 & 0x7F) << 21) | ((s1 & 0x7F) << 14) | ((s2 & 0x7F) << 7) | (s3 & 0x7F)
@@ -228,7 +229,7 @@ def inspect_audio_signature(data: bytes | bytearray | memoryview) -> AudioSignat
             bitrate_kbps=None,
         )
 
-    # 4. MP4 / M4A container ('ftyp')
+    # 4. MP4 / M4A container ('ftyp') — fail-closed immediately on non-audio brands
     if len(data) >= 12 and data[4:8] == b"ftyp":
         brand = bytes(data[8:12])
         allowed_brands = {b"M4A ", b"M4B ", b"M4P ", b"aac "}  # generic isom/mp42 excluded: indistinguishable from video
@@ -244,18 +245,45 @@ def inspect_audio_signature(data: bytes | bytearray | memoryview) -> AudioSignat
                 channels=None,
                 bitrate_kbps=None,
             )
+        brand_label = brand.decode("ascii", errors="replace")
+        return AudioSignatureResult(
+            valid=False,
+            detected_format=None,
+            mime_type=None,
+            has_id3v2=False,
+            id3_tag_size_bytes=0,
+            mpeg_frame_offset=None,
+            sample_rate_hz=None,
+            channels=None,
+            bitrate_kbps=None,
+            reason=(
+                f'ISO-BMFF container with brand "{brand_label}" is not a supported audio file (M4A/AAC).'
+            ),
+        )
 
-    # 5. MP3 with ID3v2 tag: a header alone is NOT audio; a valid MPEG frame must follow the tag.
-    id3_size = _parse_id3v2_size(data)
-    if id3_size is not None:
-        frame = _find_first_mpeg_frame(data, id3_size, 8192)
+    # 5. MP3 with ID3v2 tag(s): supports up to 4 chained ID3v2 tags + up to 256 zero bytes between tags/frame.
+    first_id3 = _parse_id3v2_size(data, 0)
+    if first_id3 is not None:
+        total_id3 = first_id3
+        for _ in range(3):
+            if total_id3 + 10 > len(data):
+                break
+            zero_skip = total_id3
+            while zero_skip < len(data) and zero_skip - total_id3 < 256 and data[zero_skip] == 0x00:
+                zero_skip += 1
+            next_id3 = _parse_id3v2_size(data, zero_skip)
+            if next_id3 is None:
+                break
+            total_id3 = zero_skip + next_id3
+
+        frame = _find_first_mpeg_frame(data, total_id3, 131072)
         if frame is not None:
             return AudioSignatureResult(
                 valid=True,
                 detected_format="MP3",
                 mime_type="audio/mpeg",
                 has_id3v2=True,
-                id3_tag_size_bytes=id3_size,
+                id3_tag_size_bytes=total_id3,
                 mpeg_frame_offset=frame["offset"],
                 sample_rate_hz=frame["sample_rate_hz"],
                 channels=frame["channels"],
@@ -266,7 +294,7 @@ def inspect_audio_signature(data: bytes | bytearray | memoryview) -> AudioSignat
             detected_format=None,
             mime_type=None,
             has_id3v2=True,
-            id3_tag_size_bytes=id3_size,
+            id3_tag_size_bytes=total_id3,
             mpeg_frame_offset=None,
             sample_rate_hz=None,
             channels=None,
@@ -295,11 +323,11 @@ def inspect_audio_signature(data: bytes | bytearray | memoryview) -> AudioSignat
                 bitrate_kbps=None,
             )
 
-    # 7. Raw MP3 without ID3 (MPEG frame sync; tolerate leading zero padding)
+    # 7. Raw MP3 without ID3 (MPEG frame sync; tolerate up to 4096 leading zero bytes and scan 4096 bytes)
     skip = 0
-    while skip < 1024 and skip < len(data) and data[skip] == 0x00:
+    while skip < 4096 and skip < len(data) and data[skip] == 0x00:
         skip += 1
-    raw_frame = _find_first_mpeg_frame(data, skip, 64)
+    raw_frame = _find_first_mpeg_frame(data, skip, 4096)
     if raw_frame is not None:
         return AudioSignatureResult(
             valid=True,

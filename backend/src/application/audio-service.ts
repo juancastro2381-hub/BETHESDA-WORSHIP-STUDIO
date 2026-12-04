@@ -214,7 +214,6 @@ const ALLOWED_MIME_TYPES = new Set([
   'audio/aacp',
   'audio/x-m4a',
   'audio/m4a',
-  'audio/webm',
   'audio/flac',
   'audio/x-flac',
 ]);
@@ -247,11 +246,11 @@ const ALLOWED_AUDIO_EXTENSIONS = new Set([
   '.mp4',
   '.aac',
   '.flac',
-  '.webm',
 ]);
 
 /**
  * Valida la firma binaria ("magic bytes") del archivo para prevenir falsificación MIME.
+ * Política unificada fail-closed: únicamente MP3, WAV, FLAC, OGG, M4A y AAC son admitidos (WebM rechazado).
  */
 export function validateAudioMagicBytes(buffer: Buffer, mimeType: string): void {
   if (!buffer || buffer.length < 4) {
@@ -259,18 +258,6 @@ export function validateAudioMagicBytes(buffer: Buffer, mimeType: string): void 
   }
 
   const normalized = mimeType.toLowerCase().split(';')[0]!.trim();
-
-  // Caso especial: WebM (EBML container)
-  if (normalized === 'audio/webm') {
-    const isEbml =
-      buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3;
-    if (!isEbml) {
-      throw new ValidationError(
-        'El archivo no posee una firma válida de audio WebM (falta encabezado EBML). Posible falsificación MIME.'
-      );
-    }
-    return;
-  }
 
   // Validación binaria profunda universal (MP3 con/sin ID3, WAV, FLAC, OGG, M4A, AAC)
   validateAudioBuffer(buffer, normalized);

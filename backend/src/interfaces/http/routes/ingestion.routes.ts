@@ -31,7 +31,7 @@ const IngestionUploadBodySchema = z.object({
   filename: z.string().min(1, 'El nombre de archivo es obligatorio').max(255),
   mimeType: z.string().min(1, 'El tipo MIME es obligatorio').max(128).optional(),
   sourceType: z
-    .enum(['MUSICXML', 'MIDI', 'CHORDPRO', 'PDF_SCORE', 'IMAGE_SCORE', 'AUDIO'])
+    .enum(['MUSICXML', 'MIDI', 'CHORDPRO', 'PDF_SCORE', 'IMAGE_SCORE', 'AUDIO', 'TABLATURE'])
     .optional(),
   title: z.string().min(1).max(255).optional(),
   artist: z.string().max(255).optional(),
@@ -161,7 +161,7 @@ export const ingestionRoutes: FastifyPluginAsync = async (fastify) => {
 
       const parseResult = IngestionUploadBodySchema.safeParse(request.body);
       if (!parseResult.success) {
-        throw new ValidationError('Datos de entrada inválidos para la ingesta de archivo', parseResult.error.errors);
+        throw new ValidationError('Datos de entrada inválidos para la ingesta de archivo', parseResult.error.issues);
       }
 
       const body = parseResult.data;
@@ -214,7 +214,7 @@ export const ingestionRoutes: FastifyPluginAsync = async (fastify) => {
 
       const parseResult = WrittenNotesBodySchema.safeParse(request.body);
       if (!parseResult.success) {
-        throw new ValidationError('Datos de notas escritas inválidos', parseResult.error.errors);
+        throw new ValidationError('Datos de notas escritas inválidos', parseResult.error.issues);
       }
 
       const output = await ingestionService.ingest(
@@ -245,7 +245,7 @@ export const ingestionRoutes: FastifyPluginAsync = async (fastify) => {
 
       const parseResult = VideoUrlBodySchema.safeParse(request.body);
       if (!parseResult.success) {
-        throw new ValidationError('Datos de URL de video inválidos', parseResult.error.errors);
+        throw new ValidationError('Datos de URL de video inválidos', parseResult.error.issues);
       }
 
       const output = await ingestionService.ingest(
@@ -276,7 +276,7 @@ export const ingestionRoutes: FastifyPluginAsync = async (fastify) => {
 
       const paramResult = JobIdParamSchema.safeParse(request.params);
       if (!paramResult.success) {
-        throw new ValidationError('ID de tarea inválido', paramResult.error.errors);
+        throw new ValidationError('ID de tarea inválido', paramResult.error.issues);
       }
 
       const job = await ingestionService.getJobStatus(paramResult.data.jobId, user);
@@ -308,7 +308,7 @@ export const ingestionRoutes: FastifyPluginAsync = async (fastify) => {
       const user = extractAuthenticatedPrincipal(request);
       const paramResult = SourceIdParamSchema.safeParse(request.params);
       if (!paramResult.success) {
-        throw new ValidationError('ID de fuente inválido', paramResult.error.errors);
+        throw new ValidationError('ID de fuente inválido', paramResult.error.issues);
       }
 
       const source = await ingestionService.getSource(paramResult.data.sourceId, user);
@@ -344,7 +344,7 @@ export const ingestionRoutes: FastifyPluginAsync = async (fastify) => {
       const user = extractAuthenticatedPrincipal(request);
       const paramResult = SourceIdParamSchema.safeParse(request.params);
       if (!paramResult.success) {
-        throw new ValidationError('ID de fuente inválido', paramResult.error.errors);
+        throw new ValidationError('ID de fuente inválido', paramResult.error.issues);
       }
 
       const { source, buffer } = await ingestionService.getSourceFile(paramResult.data.sourceId, user);

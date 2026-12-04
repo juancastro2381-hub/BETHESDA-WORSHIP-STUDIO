@@ -141,4 +141,32 @@ export class AuthGuard {
       }
     };
   };
+
+  /**
+   * Guard que exige que el usuario pertenezca explícitamente a uno de los roles permitidos,
+   * validando estado de cuenta, bloqueo, tokenVersion y rol vigente en PostgreSQL.
+   */
+  public requireRole = (allowedRoles: readonly UserRole[], verifyDatabaseRole = true) => {
+    return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+      const user = await this.ensureJwtAuthenticated(request, reply);
+      const tokenRole = user.role as UserRole;
+
+      if (!allowedRoles.includes(tokenRole)) {
+        throw new ForbiddenError(
+          `Acceso denegado: se requiere uno de los roles autorizados (${allowedRoles.join(', ')}).`
+        );
+      }
+
+      const rawDbUser = await this.userRepository.findById(user.sub);
+      const dbUser = this.validateDbSessionState(rawDbUser, user, {
+        allowMustChangePassword: false,
+      });
+
+      if (verifyDatabaseRole && !allowedRoles.includes(dbUser.role as UserRole)) {
+        throw new ForbiddenError(
+          `El rol actual en base de datos (${dbUser.role}) no está autorizado para ejecutar esta operación.`
+        );
+      }
+    };
+  };
 }

@@ -175,7 +175,7 @@ export class OmrService {
       fileSizeBytes: input.fileSizeBytes,
     });
     if (!validationResult.success) {
-      const errMsgs = validationResult.error.errors.map((e) => e.message).join(', ');
+      const errMsgs = validationResult.error.issues.map((e) => e.message).join(', ');
       throw new ValidationError(`Validación de entrada OMR fallida: ${errMsgs}`);
     }
 

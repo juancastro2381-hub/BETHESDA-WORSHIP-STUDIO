@@ -128,7 +128,7 @@ export function createFullSongFixture(): CanonicalMusicPayload {
   const note4 = new Note({
     id: 'n_m2_1',
     pitch: new Pitch(NoteName.E, 4),
-    startTick: 0,
+    startTick: 1920,
     durationTicks: DURATION_TICKS.HALF,
     voice: 1,
     velocity: 80,
@@ -136,7 +136,7 @@ export function createFullSongFixture(): CanonicalMusicPayload {
 
   const rest1 = new Rest({
     id: 'r_m2_1',
-    startTick: DURATION_TICKS.HALF,
+    startTick: 1920 + DURATION_TICKS.HALF,
     durationTicks: DURATION_TICKS.HALF,
     voice: 1,
     staff: 1,
@@ -145,7 +145,7 @@ export function createFullSongFixture(): CanonicalMusicPayload {
   const chordEm = new ChordEvent({
     id: 'ch_m2_1',
     chord: Chord.parse('Em'),
-    startTick: 0,
+    startTick: 1920,
     durationTicks: DURATION_TICKS.WHOLE,
     measureNumber: 2,
   });

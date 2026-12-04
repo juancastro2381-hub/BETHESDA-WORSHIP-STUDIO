@@ -27,7 +27,15 @@ export interface MidiExportOptions {
 
 interface RawMidiTimedEvent {
   tick: number;
-  priority: number; // 0: NoteOff, 1: NoteOn (NoteOff executes first at the same tick)
+  priority: number; // 0: NoteOff, 1: Program/Meta, 2: NoteOn (NoteOff executes first at the same tick)
+  channel: number;
+  pitch: number;
+  bytes: number[];
+}
+
+interface ConductorTimedEvent {
+  tick: number;
+  priority: number; // 0: TrackName, 1: Tempo, 2: TimeSig, 3: KeySig
   bytes: number[];
 }
 
@@ -153,28 +161,34 @@ export class CanonicalToMidiSerializer {
     payload: CanonicalMusicPayload,
     diagnostics: ConversionDiagnostic[]
   ): Uint8Array {
-    const trackEventsData: number[] = [];
+    const timedEvents: ConductorTimedEvent[] = [];
 
     // 1. Nombre de la Pista (Título de la obra)
-    // Delta 0, FF 03 len text
     const titleBytes = new TextEncoder().encode(payload.title);
-    trackEventsData.push(0x00); // delta 0
-    trackEventsData.push(0xff, 0x03);
-    trackEventsData.push(...this.encodeVLQ(titleBytes.length));
-    for (let i = 0; i < titleBytes.length; i++) {
-      trackEventsData.push(titleBytes[i]!);
-    }
+    timedEvents.push({
+      tick: 0,
+      priority: 0,
+      bytes: [0xff, 0x03, ...this.encodeVLQ(titleBytes.length), ...titleBytes],
+    });
 
-    // 2. Tempo: Buscar tempo en timeline o metadata
-    // Si no existe, CERO invención: no emitimos tempo (el reproductor MIDI asume el default del estándar SMF)
-    const bpm = this.extractBpm(payload);
-    if (bpm !== null && bpm > 0) {
-      const microsecondsPerQuarter = Math.round(60_000_000 / bpm);
-      trackEventsData.push(0x00); // delta 0
-      trackEventsData.push(0xff, 0x51, 0x03);
-      trackEventsData.push((microsecondsPerQuarter >> 16) & 0xff);
-      trackEventsData.push((microsecondsPerQuarter >> 8) & 0xff);
-      trackEventsData.push(microsecondsPerQuarter & 0xff);
+    // 2. Tempo Map: preservar todos los cambios de tempo en su tick exacto (CERO invención)
+    const tempoEvents = this.extractTempoEvents(payload);
+    if (tempoEvents.length > 0) {
+      for (const tEv of tempoEvents) {
+        const microsecondsPerQuarter = Math.round(60_000_000 / tEv.bpm);
+        timedEvents.push({
+          tick: Math.max(0, Math.round(tEv.tick)),
+          priority: 1,
+          bytes: [
+            0xff,
+            0x51,
+            0x03,
+            (microsecondsPerQuarter >> 16) & 0xff,
+            (microsecondsPerQuarter >> 8) & 0xff,
+            microsecondsPerQuarter & 0xff,
+          ],
+        });
+      }
     } else {
       diagnostics.push({
         code: 'MIDI_NO_TEMPO_SPECIFIED',
@@ -183,32 +197,65 @@ export class CanonicalToMidiSerializer {
       });
     }
 
-    // 3. Métrica (Time Signature): Buscar en primer compás
-    const firstMeasure = payload.measures[0];
-    const timeSig = firstMeasure?.timeSignature;
-    if (timeSig) {
-      // 0xFF 0x58 0x04 nn dd cc bb
-      // dd es potencia de 2: ej. denominador 4 -> dd=2 (2^2=4), denom 8 -> dd=3 (2^3=8)
-      const dd = Math.round(Math.log2(timeSig.denominator));
-      trackEventsData.push(0x00); // delta 0
-      trackEventsData.push(0xff, 0x58, 0x04);
-      trackEventsData.push(timeSig.numerator & 0xff);
-      trackEventsData.push(dd & 0xff);
-      trackEventsData.push(24); // 24 relojes MIDI por click de metrónomo
-      trackEventsData.push(8);  // 8 notas de 32avos por negra
+    // 3. Métrica (0x58) y Armadura (0x59) a lo largo de todos los compases cuando se declaran o cambian
+    let prevTimeSigKey: string | null = null;
+    let prevKeySigKey: string | null = null;
+    let runningTick = 0;
+
+    for (const measure of payload.measures) {
+      const mTick = measure.startTick !== null ? Math.max(0, Math.round(measure.startTick)) : runningTick;
+
+      if (measure.timeSignature) {
+        const tsKey = `${measure.timeSignature.numerator}/${measure.timeSignature.denominator}`;
+        if (tsKey !== prevTimeSigKey) {
+          const dd = Math.max(0, Math.round(Math.log2(measure.timeSignature.denominator)));
+          timedEvents.push({
+            tick: mTick,
+            priority: 2,
+            bytes: [
+              0xff,
+              0x58,
+              0x04,
+              measure.timeSignature.numerator & 0xff,
+              dd & 0xff,
+              24, // 24 relojes MIDI por click de metrónomo
+              8,  // 8 notas de 32avos por negra
+            ],
+          });
+          prevTimeSigKey = tsKey;
+        }
+      }
+
+      if (measure.keySignature) {
+        const sf = measure.keySignature.keySignature.accidentalCount;
+        const mi = measure.keySignature.mode === 'NATURAL_MINOR' ? 1 : 0;
+        const ksKey = `${sf}_${mi}`;
+        if (ksKey !== prevKeySigKey) {
+          timedEvents.push({
+            tick: mTick,
+            priority: 3,
+            bytes: [0xff, 0x59, 0x02, sf & 0xff, mi & 0xff],
+          });
+          prevKeySigKey = ksKey;
+        }
+      }
+
+      if (measure.durationTicks !== null && measure.durationTicks > 0) {
+        runningTick = mTick + measure.durationTicks;
+      } else if (measure.timeSignature) {
+        runningTick = mTick + measure.timeSignature.calculateMeasureDurationTicks();
+      }
     }
 
-    // 4. Armadura (Key Signature): Buscar en primer compás
-    const keySig = firstMeasure?.keySignature;
-    if (keySig) {
-      // 0xFF 0x59 0x02 sf mi
-      // sf = -7 a 7 (bemoles o sostenidos), mi = 0 mayor, 1 menor
-      const sf = keySig.keySignature.accidentalCount;
-      const mi = keySig.mode === 'NATURAL_MINOR' ? 1 : 0;
-      trackEventsData.push(0x00); // delta 0
-      trackEventsData.push(0xff, 0x59, 0x02);
-      trackEventsData.push(sf & 0xff);
-      trackEventsData.push(mi & 0xff);
+    timedEvents.sort((a, b) => a.tick - b.tick || a.priority - b.priority);
+
+    const trackEventsData: number[] = [];
+    let lastTick = 0;
+    for (const ev of timedEvents) {
+      const delta = Math.max(0, ev.tick - lastTick);
+      lastTick = Math.max(lastTick, ev.tick);
+      trackEventsData.push(...this.encodeVLQ(delta));
+      trackEventsData.push(...ev.bytes);
     }
 
     // 5. Fin de Pista (End of Track): Delta 0, FF 2F 00
@@ -219,21 +266,79 @@ export class CanonicalToMidiSerializer {
 
   /**
    * Construye las pistas MTrk para las notas.
+   * `note.startTick` se almacena como tick absoluto de la obra en todo el modelo canónico.
    */
   private static buildMusicTracks(
     payload: CanonicalMusicPayload,
     options: MidiExportOptions | undefined,
     diagnostics: ConversionDiagnostic[]
   ): Uint8Array[] {
-    const rawEvents: RawMidiTimedEvent[] = [];
-    const channel = (options?.defaultChannel ?? 0) & 0x0f;
+    const midiPrograms = (payload.metadata?.['midiPrograms'] ?? {}) as Record<string, unknown>;
+    const useMultiTrack = payload.instrumentTracks.length > 1 && !options?.trackName;
 
-    let currentMeasureTick = 0;
+    interface TrackBucket {
+      name: string;
+      channel: number;
+      programNumber: number | null;
+      voiceSet: Set<number> | null;
+      events: RawMidiTimedEvent[];
+    }
+
+    const buckets: TrackBucket[] = [];
+
+    if (useMultiTrack) {
+      let nextChannel = 0;
+      const usedChannels = new Set<number>();
+      for (const tr of payload.instrumentTracks) {
+        let ch: number;
+        if (tr.channel !== undefined && Number.isInteger(tr.channel) && tr.channel >= 0 && tr.channel <= 15) {
+          ch = tr.channel;
+        } else if (tr.isPercussion || tr.family === 'DRUMS') {
+          ch = 9;
+        } else {
+          while (nextChannel === 9 || usedChannels.has(nextChannel)) {
+            nextChannel = (nextChannel + 1) & 0x0f;
+            if (usedChannels.size >= 15) break;
+          }
+          ch = nextChannel;
+        }
+        usedChannels.add(ch);
+        const rawProg = midiPrograms[tr.id];
+        const programNumber =
+          typeof rawProg === 'number' && Number.isInteger(rawProg) && rawProg >= 0 && rawProg <= 127
+            ? rawProg
+            : null;
+        buckets.push({
+          name: tr.name || `Pista ${buckets.length + 1}`,
+          channel: ch & 0x0f,
+          programNumber,
+          voiceSet: new Set(tr.voiceIds),
+          events: [],
+        });
+      }
+    } else {
+      const firstTrack = payload.instrumentTracks[0];
+      const ch = (options?.defaultChannel ?? firstTrack?.channel ?? (firstTrack?.isPercussion ? 9 : 0)) & 0x0f;
+      const rawProg = firstTrack ? midiPrograms[firstTrack.id] : midiPrograms['default'];
+      const programNumber =
+        typeof rawProg === 'number' && Number.isInteger(rawProg) && rawProg >= 0 && rawProg <= 127
+          ? rawProg
+          : null;
+      buckets.push({
+        name: options?.trackName ?? firstTrack?.name ?? 'Partitura Principal',
+        channel: ch,
+        programNumber,
+        voiceSet: null,
+        events: [],
+      });
+    }
 
     for (const measure of payload.measures) {
-      const measureStart = measure.startTick !== null ? measure.startTick : currentMeasureTick;
-
       for (const voice of measure.voices) {
+        const targetBucket =
+          buckets.find((b) => b.voiceSet === null || b.voiceSet.has(voice.id)) ?? buckets[0]!;
+        const channel = targetBucket.channel;
+
         for (const event of voice.events) {
           if (!event.isRest) {
             const note = event as Note;
@@ -248,18 +353,19 @@ export class CanonicalToMidiSerializer {
               continue;
             }
 
-            if (note.startTick === null) {
+            if (note.startTick === null || !Number.isFinite(note.startTick) || note.startTick < 0) {
               diagnostics.push({
                 code: 'MIDI_INVALID_NOTE_TIMING',
                 severity: 'ERROR',
-                message: `Tick inicial de nota no asignado (null) en compás ${measure.number}. No es posible generar MIDI sin timing resuelto.`,
+                message: `Tick inicial de nota inválido (${note.startTick}) en compás ${measure.number}. No es posible generar MIDI sin timing resuelto (>= 0).`,
                 measureNumber: measure.number,
               });
               continue;
             }
 
-            const startTick = measureStart + note.startTick;
-            const duration = note.durationTicks;
+            // note.startTick ya es absoluto respecto al inicio de la obra (480 TPQN).
+            const startTick = Math.round(note.startTick);
+            const duration = Math.round(note.durationTicks);
             const endTick = startTick + duration;
 
             const pitchNum = note.pitch.midiNumber;
@@ -277,73 +383,74 @@ export class CanonicalToMidiSerializer {
             const velocity = Math.max(1, Math.min(127, note.velocity ?? 80));
 
             // Note On
-            rawEvents.push({
+            targetBucket.events.push({
               tick: startTick,
-              priority: 1, // On runs after Off at identical tick
+              priority: 2, // On runs after Off and ProgramChange at identical tick
+              channel,
+              pitch: pitchNum,
               bytes: [0x90 | channel, pitchNum, velocity],
             });
 
             // Note Off
-            rawEvents.push({
+            targetBucket.events.push({
               tick: endTick,
               priority: 0, // Off runs first
+              channel,
+              pitch: pitchNum,
               bytes: [0x80 | channel, pitchNum, 0x40],
             });
           }
         }
       }
+    }
 
-      // Avanzar offset de compás si no está explícito en el siguiente compás
-      if (measure.durationTicks !== null && measure.durationTicks > 0) {
-        currentMeasureTick = measureStart + measure.durationTicks;
-      } else if (measure.timeSignature) {
-        currentMeasureTick = measureStart + measure.timeSignature.calculateMeasureDurationTicks();
-      } else {
-        // En compás sin métrica ni duración, calculamos el máximo tick de los eventos del compás
-        let maxEventEnd = 0;
-        for (const voice of measure.voices) {
-          for (const ev of voice.events) {
-            if (ev.startTick !== null && ev.durationTicks !== null) {
-              maxEventEnd = Math.max(maxEventEnd, ev.startTick + ev.durationTicks);
-            }
-          }
-        }
-        currentMeasureTick = measureStart + Math.max(CANONICAL_TPQN, maxEventEnd);
+    const activeBuckets = useMultiTrack
+      ? buckets.filter((b) => b.events.length > 0)
+      : buckets;
+
+    const finalBuckets = activeBuckets.length > 0 ? activeBuckets : [buckets[0]!];
+
+    return finalBuckets.map((bucket) => {
+      // Ordenar eventos cronológicamente:
+      // 1. tick ascendente
+      // 2. si tick coincide, priority ascendente (NoteOff antes que NoteOn)
+      // 3. channel y pitch ascendentes para orden determinista en acordes polifónicos simultáneos
+      bucket.events.sort((a, b) => {
+        if (a.tick !== b.tick) return a.tick - b.tick;
+        if (a.priority !== b.priority) return a.priority - b.priority;
+        if (a.channel !== b.channel) return a.channel - b.channel;
+        return a.pitch - b.pitch;
+      });
+
+      const trackBytes: number[] = [];
+
+      // Nombre de pista (delta 0)
+      const trackNameBytes = new TextEncoder().encode(bucket.name);
+      trackBytes.push(0x00, 0xff, 0x03);
+      trackBytes.push(...this.encodeVLQ(trackNameBytes.length));
+      for (let i = 0; i < trackNameBytes.length; i++) {
+        trackBytes.push(trackNameBytes[i]!);
       }
-    }
 
-    // Ordenar eventos cronológicamente:
-    // 1. tick ascendente
-    // 2. si tick coincide, priority ascendente (NoteOff antes que NoteOn)
-    rawEvents.sort((a, b) => {
-      if (a.tick !== b.tick) return a.tick - b.tick;
-      return a.priority - b.priority;
+      // Program Change (delta 0) si se conoce el programa GM explícito
+      if (bucket.programNumber !== null) {
+        trackBytes.push(0x00, 0xc0 | bucket.channel, bucket.programNumber & 0x7f);
+      }
+
+      let lastTick = 0;
+      for (const event of bucket.events) {
+        const safeTick = Math.max(0, event.tick);
+        const delta = Math.max(0, safeTick - lastTick);
+        lastTick = Math.max(lastTick, safeTick);
+        trackBytes.push(...this.encodeVLQ(delta));
+        trackBytes.push(...event.bytes);
+      }
+
+      // End of Track
+      trackBytes.push(0x00, 0xff, 0x2f, 0x00);
+
+      return this.wrapTrackChunk(trackBytes);
     });
-
-    // Construir stream de bytes con delta-times VLQ
-    const trackBytes: number[] = [];
-
-    // Opcional: Nombre de pista
-    const trackName = options?.trackName ?? 'Partitura Principal';
-    const trackNameBytes = new TextEncoder().encode(trackName);
-    trackBytes.push(0x00, 0xff, 0x03);
-    trackBytes.push(...this.encodeVLQ(trackNameBytes.length));
-    for (let i = 0; i < trackNameBytes.length; i++) {
-      trackBytes.push(trackNameBytes[i]!);
-    }
-
-    let lastTick = 0;
-    for (const event of rawEvents) {
-      const delta = Math.max(0, event.tick - lastTick);
-      lastTick = event.tick;
-      trackBytes.push(...this.encodeVLQ(delta));
-      trackBytes.push(...event.bytes);
-    }
-
-    // End of Track
-    trackBytes.push(0x00, 0xff, 0x2f, 0x00);
-
-    return [this.wrapTrackChunk(trackBytes)];
   }
 
   /**
@@ -379,22 +486,24 @@ export class CanonicalToMidiSerializer {
     return bytes;
   }
 
-  private static extractBpm(payload: CanonicalMusicPayload): number | null {
+  private static extractTempoEvents(payload: CanonicalMusicPayload): Array<{ tick: number; bpm: number }> {
     if (
       payload.timeline?.tempoMap &&
       !payload.timeline.tempoMap.isUnresolved &&
       payload.timeline.tempoMap.events.length > 0
     ) {
-      const firstTempo = payload.timeline.tempoMap.events[0];
-      if (firstTempo && typeof firstTempo.bpm === 'number' && firstTempo.bpm > 0) {
-        return firstTempo.bpm;
+      const valid = payload.timeline.tempoMap.events
+        .filter((ev) => typeof ev.bpm === 'number' && Number.isFinite(ev.bpm) && ev.bpm > 0)
+        .map((ev) => ({ tick: Math.max(0, ev.tick), bpm: ev.bpm }));
+      if (valid.length > 0) {
+        return valid;
       }
     }
     const metaBpm = payload.metadata?.['bpm'];
-    if (typeof metaBpm === 'number' && metaBpm > 0) {
-      return metaBpm;
+    if (typeof metaBpm === 'number' && Number.isFinite(metaBpm) && metaBpm > 0) {
+      return [{ tick: 0, bpm: metaBpm }];
     }
-    return null;
+    return [];
   }
 
   private static calculateSharpsFlats(root: string, mode: 'MAJOR' | 'MINOR'): number {

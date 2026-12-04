@@ -70,7 +70,7 @@ export interface BackendVersionItem {
   versionNumber: number;
   name: string;
   description: string | null;
-  sourceFormat: 'MUSIC_XML' | 'CHORD_PRO' | 'INTERNAL' | 'PDF' | 'IMAGE';
+  sourceFormat: 'MUSIC_XML' | 'CHORD_PRO' | 'INTERNAL' | 'PDF' | 'IMAGE' | 'MIDI' | 'TABLATURE' | 'AUDIO';
   canonicalPayload: CanonicalMusicPayloadJSON;
   totalMeasures: number;
   totalNotes: number;
@@ -312,7 +312,7 @@ export class BethesdaApiClient {
     defaultBpm: number;
     timeSignature: string;
     status?: 'DRAFT' | 'APPROVED' | 'ARCHIVED';
-    sourceFormat: 'MUSIC_XML' | 'CHORD_PRO' | 'INTERNAL' | 'PDF' | 'IMAGE';
+    sourceFormat: 'MUSIC_XML' | 'CHORD_PRO' | 'INTERNAL' | 'PDF' | 'IMAGE' | 'MIDI' | 'TABLATURE' | 'AUDIO';
     canonicalPayload: CanonicalMusicPayloadJSON;
   }): Promise<BackendSongResponse> {
     const res = await this.fetchWithAuth('/songs', {

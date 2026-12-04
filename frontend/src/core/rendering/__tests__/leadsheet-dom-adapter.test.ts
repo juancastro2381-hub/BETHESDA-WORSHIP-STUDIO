@@ -54,6 +54,15 @@ describe('LeadSheetDOM Adapter Tests', () => {
     const subToken = m1.tokens.find((t) => t.syllable === 'Sub');
     assert.ok(subToken);
     assert.strictEqual(subToken.chord, 'G');
+
+    // Compás 2 (startTick = 1920): debe alinear acordes absolutos (1920, 2880) contra tickOffset relativos (0, 960)
+    const m2 = section.measures[1]!;
+    assert.strictEqual(m2.measureNumber, 2);
+    assert.strictEqual(m2.tokens.length, 2, 'No debe duplicar tokens huérfanos en compás >= 2');
+    assert.strictEqual(m2.tokens[0]!.syllable, 'gra');
+    assert.strictEqual(m2.tokens[0]!.chord, 'C');
+    assert.strictEqual(m2.tokens[1]!.syllable, 'cia');
+    assert.strictEqual(m2.tokens[1]!.chord, 'D');
   });
 
   it('15. should strictly enforce the invariant: ZERO MELODY NOTES REMAIN ZERO MELODY NOTES', () => {

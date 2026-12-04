@@ -360,7 +360,12 @@ describe('Phase 2C — WS4: Concurrency Remediation & Verification Suite', () =>
             }
           },
           (err: any) => {
-            return err?.code === '23505' || err?.message?.includes('idx_setlists_single_active');
+            const raw = err?.cause ?? err;
+            return (
+              raw?.code === '23505' ||
+              err?.code === '23505' ||
+              String(raw?.message ?? err?.message ?? '').includes('idx_setlists_single_active')
+            );
           }
         );
 
@@ -564,7 +569,14 @@ describe('Phase 2C — WS4: Concurrency Remediation & Verification Suite', () =>
                 .where(eq(setlists.id, setlistCandidate.id));
             });
           },
-          (err: any) => err?.code === '23505' || err?.message?.includes('idx_setlists_single_active')
+          (err: any) => {
+            const raw = err?.cause ?? err;
+            return (
+              raw?.code === '23505' ||
+              err?.code === '23505' ||
+              String(raw?.message ?? err?.message ?? '').includes('idx_setlists_single_active')
+            );
+          }
         );
 
         // Verificar directamente contra PostgreSQL que el rollback preservó el estado previo intacto

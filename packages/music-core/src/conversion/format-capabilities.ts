@@ -200,7 +200,7 @@ export class FormatCapabilitiesEvaluator {
       }
 
       // 2.4 Tablatura ASCII
-      if (lowerName.endsWith('.tab') || /\|[-0-9pbrh\/]{4,}\|/.test(trimmed)) {
+      if (lowerName.endsWith('.tab') || lowerName.endsWith('.ascii') || /\|[-0-9pbrh\/]{4,}\|/.test(trimmed)) {
         return 'TABLATURE_ASCII';
       }
 
@@ -263,7 +263,7 @@ export class FormatCapabilitiesEvaluator {
     ) {
       return 'VIDEO_REFERENCE';
     }
-    if (lowerName.endsWith('.tab')) {
+    if (lowerName.endsWith('.tab') || lowerName.endsWith('.ascii')) {
       return 'TABLATURE_ASCII';
     }
     if (lowerName.endsWith('.txt')) {

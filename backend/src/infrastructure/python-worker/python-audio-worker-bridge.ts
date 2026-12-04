@@ -24,6 +24,55 @@ const __dirname = path.dirname(__filename);
 const DISALLOWED_PROTOCOL_PREFIX_RE = /^(?:https?|ftps?|sftp|rtmps?|rtsp|tcp|udp|tls|file|pipe|concat|subfile|data|crypto):/i;
 const SHA256_HEX_RE = /^[0-9a-fA-F]{64}$/;
 
+const WORKER_ENV_ALLOWLIST = [
+  'PATH',
+  'SYSTEMROOT',
+  'WINDIR',
+  'COMSPEC',
+  'PATHEXT',
+  'TEMP',
+  'TMP',
+  'TMPDIR',
+  'HOME',
+  'USERPROFILE',
+  'LANG',
+  'LC_ALL',
+  'VIRTUAL_ENV',
+  'FFMPEG_BINARY',
+  'IMAGEIO_FFMPEG_EXE',
+] as const;
+
+/**
+ * Construye un entorno aislado con lista blanca mínima para el subproceso Python y sus hijos (ffmpeg).
+ * Garantiza que ningún secreto de la aplicación (JWT, cookies, BD, HMAC, contraseñas) se propague al worker.
+ */
+export function buildSanitizedWorkerEnv(
+  sourceEnv: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv {
+  const sanitized: NodeJS.ProcessEnv = {};
+  const entries = Object.entries(sourceEnv);
+
+  for (const allowedKey of WORKER_ENV_ALLOWLIST) {
+    const directVal = sourceEnv[allowedKey];
+    if (typeof directVal === 'string' && directVal.length > 0) {
+      sanitized[allowedKey] = directVal;
+      continue;
+    }
+    // Soporte case-insensitive (p. ej. SystemRoot / Path en objetos de entorno de Windows)
+    const lowerTarget = allowedKey.toLowerCase();
+    const matched = entries.find(
+      ([k, v]) => k.toLowerCase() === lowerTarget && typeof v === 'string' && v.length > 0
+    );
+    if (matched && matched[1]) {
+      sanitized[allowedKey] = matched[1];
+    }
+  }
+
+  sanitized.PYTHONIOENCODING = 'utf-8';
+  sanitized.PYTHONUTF8 = '1';
+  return sanitized;
+}
+
 export interface PythonWorkerPingResult {
   readonly status: string;
   readonly workerVersion: string;
@@ -460,11 +509,7 @@ export class PythonAudioWorkerBridge {
       proc = spawn(pythonExe, ['-X', 'utf8', this.workerScriptPath], {
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
-        env: {
-          ...process.env,
-          PYTHONIOENCODING: 'utf-8',
-          PYTHONUTF8: '1',
-        },
+        env: buildSanitizedWorkerEnv(),
       });
       proc.stdout?.setEncoding('utf8');
       proc.stderr?.setEncoding('utf8');

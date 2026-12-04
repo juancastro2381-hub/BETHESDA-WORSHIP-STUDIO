@@ -10,6 +10,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { MAX_OMR_FILE_SIZE_BYTES } from '../omr/types.ts';
 import { ValidationError } from '../errors.ts';
+import { canonicalizeStorageBaseDir, resolveContainedStorageKeyPath } from '../storage/safe-path.ts';
 
 export class StorageReadError extends Error {
   public constructor(
@@ -67,30 +68,16 @@ export class LocalFileSystemSourceStorageProvider implements ISourceStorageProvi
     baseDir: string = 'storage/sources',
     maxSizeBytes: number = MAX_OMR_FILE_SIZE_BYTES // 15 MiB
   ) {
-    this.baseDir = path.resolve(process.cwd(), baseDir);
+    this.baseDir = canonicalizeStorageBaseDir(baseDir);
     this.maxSizeBytes = maxSizeBytes;
-
-    if (!fs.existsSync(this.baseDir)) {
-      fs.mkdirSync(this.baseDir, { recursive: true });
-    }
   }
 
   /**
-   * Resuelve y valida una clave contra ataques de Path Traversal.
+   * Resuelve y valida una clave contra ataques de Path Traversal, bytes nulos,
+   * separadores de ruta y escapes por enlaces simbólicos (symlinks).
    */
   public resolveSafePath(storageKey: string): string {
-    if (!storageKey || storageKey.includes('..') || path.isAbsolute(storageKey)) {
-      throw new ValidationError(`Violación de seguridad: Intento de Path Traversal detectado en: ${storageKey}`);
-    }
-
-    const sanitizedKey = path.basename(storageKey);
-    const resolvedPath = path.resolve(this.baseDir, sanitizedKey);
-
-    if (!resolvedPath.startsWith(this.baseDir)) {
-      throw new ValidationError(`Violación de seguridad: Intento de Path Traversal detectado en: ${storageKey}`);
-    }
-
-    return resolvedPath;
+    return resolveContainedStorageKeyPath(this.baseDir, storageKey);
   }
 
   /**

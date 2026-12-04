@@ -60,7 +60,7 @@ export const INSTRUMENT_SUPPORTED_VIEWS: Record<string, ViewRepresentation[]> = 
 export const UpdateUserPreferencesBodySchema = z
   .object({
     instrumentId: z
-      .string({ required_error: 'El identificador de instrumento (instrumentId) es requerido.' })
+      .string({ error: 'El identificador de instrumento (instrumentId) es requerido.' })
       .trim()
       .min(1, 'El instrumentId no puede estar vacío.')
       .max(64, 'El instrumentId no debe superar 64 caracteres.'),
@@ -68,13 +68,13 @@ export const UpdateUserPreferencesBodySchema = z
     secondaryRepresentations: z.array(ViewRepresentationEnum).default([]),
     chordNotationSystem: ChordNotationSystemEnum.default('STANDARD'),
     transpositionSemitones: z
-      .number({ invalid_type_error: 'transpositionSemitones debe ser un número entero.' })
+      .number({ error: 'transpositionSemitones debe ser un número entero.' })
       .int('transpositionSemitones debe ser un entero.')
       .min(-12, 'La transposición mínima es -12 semitonos.')
       .max(12, 'La transposición máxima es +12 semitonos.')
       .default(0),
     capoFret: z
-      .number({ invalid_type_error: 'capoFret debe ser un número entero.' })
+      .number({ error: 'capoFret debe ser un número entero.' })
       .int('capoFret debe ser un entero.')
       .min(0, 'El traste de cejilla (capoFret) mínimo es 0.')
       .max(12, 'El traste de cejilla (capoFret) máximo es 12.')

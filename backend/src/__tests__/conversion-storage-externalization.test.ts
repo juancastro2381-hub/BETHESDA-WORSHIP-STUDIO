@@ -128,9 +128,9 @@ describe('Phase 2B.1 — Conversion Storage Externalization & TOAST Optimization
 </score-partwise>`;
 
     const sourceBuffer = Buffer.from(xmlContent, 'utf-8');
-    const sourceHash = crypto.createHash('sha256').update(sourceBuffer).digest('hex');
-    const sourceStorageKey = `sources/${sourceHash}.musicxml`;
-    await sourceStorage.save(sourceStorageKey, sourceBuffer);
+    const savedSource = await sourceStorage.save('adoracion.musicxml', sourceBuffer);
+    const sourceHash = savedSource.checksumSha256;
+    const sourceStorageKey = savedSource.storageKey;
 
     // 2. Crear trabajo en segundo plano
     const jobId = crypto.randomUUID();

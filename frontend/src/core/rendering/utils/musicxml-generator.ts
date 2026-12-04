@@ -7,6 +7,10 @@
 import { type DerivedMeasure, type DerivedMusicalView } from '../../projection/derived-musical-view.ts';
 
 export class MusicXmlGenerator {
+  private static mapKeyModeToMusicXml(mode: string): 'major' | 'minor' {
+    return mode === 'NATURAL_MINOR' ? 'minor' : 'major';
+  }
+
   /**
    * Convierte una DerivedMusicalView en una cadena de documento MusicXML 4.0 válida.
    */
@@ -18,7 +22,7 @@ export class MusicXmlGenerator {
       view.instrumentProfile.staffCount === 2;
 
     const fifths = view.writtenKey.keySignature.accidentalCount;
-    const mode = view.writtenKey.mode.toLowerCase();
+    const mode = MusicXmlGenerator.mapKeyModeToMusicXml(view.writtenKey.mode);
     const resolvedBpm = view.timeline.tempoMap.events[0]?.bpm ?? null;
 
     let prevTimeSig: string | null = null;
@@ -88,7 +92,7 @@ ${partsXml}
         ? measure.writtenKeySignature.keySignature.accidentalCount
         : fifths;
       const mMode = measure.writtenKeySignature
-        ? measure.writtenKeySignature.mode.toLowerCase()
+        ? MusicXmlGenerator.mapKeyModeToMusicXml(measure.writtenKeySignature.mode)
         : mode;
       xml += `      <attributes>\n`;
       if (isFirst) {

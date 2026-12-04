@@ -8,6 +8,8 @@
  */
 
 import { CanonicalMusicPayload } from '../canonical-model/canonical-music-payload.ts';
+import { CanonicalModelValidator } from '../canonical-model/validator.ts';
+import { MidiImporter } from '../ingestion/midi/midi-importer.ts';
 import { UnifiedMusicImporter } from '../ingestion/unified-importer.ts';
 import { FormatCapabilitiesEvaluator } from './format-capabilities.ts';
 import { ConversionTransformer } from './conversion-transformer.ts';
@@ -87,28 +89,71 @@ export class ConversionEngine {
       };
     }
 
-    // 2b. Las fuentes binarias sin importador simbólico no pueden pasar por el importador de texto.
-    let textSource: string;
-    if (typeof source === 'string') {
-      textSource = source;
-    } else if (sourceCategory === 'STRUCTURED_MIDI') {
+    // 2b. Fuentes MIDI binarias: ingesta pura en TypeScript vía MidiImporter -> CanonicalModelValidator -> convertPayload()
+    if (sourceCategory === 'STRUCTURED_MIDI') {
+      const midiBytes =
+        typeof source === 'string' ? new TextEncoder().encode(source) : source;
+      const midiIngestion = MidiImporter.importBytes(midiBytes, { sourceName: filename });
+
+      if (midiIngestion.status === 'FAILED' || !midiIngestion.payload) {
+        return {
+          success: false,
+          targetFormat: options.targetFormat,
+          filename: this.buildOutputFilename(filename, options.targetFormat),
+          mimeType: 'text/plain',
+          content: '',
+          diagnostics: midiIngestion.diagnostics.map((d) => ({
+            code: d.code,
+            severity: d.severity,
+            message: d.message,
+          })),
+        };
+      }
+
+      const modelValidation = CanonicalModelValidator.validate(midiIngestion.payload);
+      if (!modelValidation.isValid) {
+        return {
+          success: false,
+          targetFormat: options.targetFormat,
+          filename: this.buildOutputFilename(filename, options.targetFormat),
+          mimeType: 'text/plain',
+          content: '',
+          diagnostics: [
+            ...midiIngestion.diagnostics.map((d) => ({
+              code: d.code,
+              severity: d.severity,
+              message: d.message,
+            })),
+            ...modelValidation.errors.map((err) => ({
+              code: 'NORMALIZATION_FAILED',
+              severity: 'ERROR' as const,
+              message: `Modelo canónico MIDI inválido (${err.code}): ${err.message}`,
+            })),
+          ],
+        };
+      }
+
+      const exportResult = this.convertPayload(midiIngestion.payload, options);
+      const combinedDiagnostics: ConversionDiagnostic[] = [
+        ...midiIngestion.diagnostics.map((d) => ({
+          code: d.code,
+          severity: d.severity,
+          message: d.message,
+        })),
+        ...exportResult.diagnostics,
+      ];
+
       return {
-        success: false,
-        targetFormat: options.targetFormat,
-        filename: this.buildOutputFilename(filename, options.targetFormat),
-        mimeType: 'text/plain',
-        content: '',
-        diagnostics: [
-          {
-            code: 'UNSUPPORTED_FORMAT',
-            severity: 'ERROR',
-            message: `Formato no soportado para el archivo "${filename}": la importación binaria MIDI se realiza mediante el adaptador de ingesta del servidor, no por el motor de conversión de texto.`,
-          },
-        ],
+        ...exportResult,
+        diagnostics: combinedDiagnostics,
       };
-    } else {
-      textSource = new TextDecoder('utf-8', { fatal: false }).decode(source);
     }
+
+    // 2c. Categorías textuales (MusicXML, ChordPro, TXT, Tablatura, JSON)
+    const textSource =
+      typeof source === 'string'
+        ? source
+        : new TextDecoder('utf-8', { fatal: false }).decode(source);
 
     // 3. Ingesta hacia CanonicalMusicPayload
     const ingestionResult = this._importer.import(textSource, filename);

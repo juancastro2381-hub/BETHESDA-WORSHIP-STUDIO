@@ -23,7 +23,7 @@ from fixtures import (  # noqa: E402
     synth_silent_wav,
     synth_wav,
 )
-from signature_inspector import inspect_audio_signature  # noqa: E402
+from signature_inspector import inspect_audio_signature, parse_mpeg_frame_header  # noqa: E402
 
 MAIN = HERE.parent / "main.py"
 
@@ -290,5 +290,44 @@ def test_ws_audio_02_analyze_silent_audio_returns_unsupported_without_fabricatio
     assert evals["CHORD_PRO"]["generatable"] is False
     assert evals["MIDI"]["generatable"] is False
     assert evals["TABLATURE"]["generatable"] is False
+
+
+def test_b5_chained_id3v2_up_to_4_with_zero_padding_detected():
+    tag = synth_id3v2(payload_size=16)
+    chained = tag + (b"\x00" * 16) + tag + (b"\x00" * 16) + tag + (b"\x00" * 16) + tag + synth_mp3_frames(4)
+    r = inspect_audio_signature(chained)
+    assert r.valid and r.detected_format == "MP3" and r.has_id3v2
+    assert r.id3_tag_size_bytes == len(tag) * 4 + 16 * 3
+
+
+def test_b5_non_audio_ftyp_fails_closed_even_if_mpeg_sync_follows():
+    # ISO-BMFF 'ftypisom' must fail-closed immediately instead of falling through to MPEG sync scan
+    fake_mp4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2" + synth_mp3_frames(4)
+    r = inspect_audio_signature(fake_mp4)
+    assert not r.valid and r.detected_format is None
+    assert "isom" in (r.reason or "")
+
+    # Supported audio brand 'M4A ' passes
+    m4a = b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00M4A mp42"
+    r_m4a = inspect_audio_signature(m4a)
+    assert r_m4a.valid and r_m4a.detected_format == "M4A"
+
+
+def test_b5_webm_ebml_rejected_fail_closed():
+    ebml_webm = b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\xf7\x81\x01\x42\xf2\x81\x04\x42\x82\x84webm"
+    r = inspect_audio_signature(ebml_webm)
+    assert not r.valid and r.detected_format is None
+
+
+def test_b5_mpeg2_layer2_explicit_table():
+    # MPEG-2 (version_id=2), Layer II (layer_id=2), bitrate_idx=9 (80 kbps), sr_idx=0 (22050 Hz)
+    # b0=0xFF, b1=0xF4 (1111 0100 -> version=2, layer=2, crc=0), b2=0x90, b3=0x40
+    hdr = parse_mpeg_frame_header(bytes([0xFF, 0xF4, 0x90, 0x40]), 0)
+    assert hdr is not None
+    assert hdr["version_id"] == 2
+    assert hdr["layer_id"] == 2
+    assert hdr["bitrate_kbps"] == 80
+    assert hdr["sample_rate_hz"] == 22050
+
 
 

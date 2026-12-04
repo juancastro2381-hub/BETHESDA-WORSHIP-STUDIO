@@ -38,6 +38,9 @@ export class IngestionValidator {
       ) {
         return 'CHORD_PRO';
       }
+      if (lower.endsWith('.tab') || lower.endsWith('.ascii')) {
+        return 'TABLATURE';
+      }
       if (lower.endsWith('.pdf')) {
         return 'PDF';
       }
@@ -69,6 +72,13 @@ export class IngestionValidator {
     const hasBracketChords = /\[[A-G][b#]?[^\]]*\]/.test(trimmed);
     if (hasChordProDirectives || hasBracketChords) {
       return 'CHORD_PRO';
+    }
+
+    // Detección por contenido Tablatura ASCII: líneas con barras y trastes o prefijos de cuerda (e|---, B|---)
+    const hasTabLines = /\|[-0-9pxbshrv\/\*<>\s~]{4,}\|/i.test(trimmed);
+    const hasStringPrefixes = /^[A-Ga-g][b#]?\d?\s*\|[-0-9]/m.test(trimmed);
+    if (hasTabLines || hasStringPrefixes) {
+      return 'TABLATURE';
     }
 
     return 'UNKNOWN';
@@ -139,7 +149,7 @@ export class IngestionValidator {
         diagnostic: {
           code: 'UNSUPPORTED_FORMAT',
           severity: 'ERROR',
-          message: `Formato de archivo no soportado para "${filename ?? 'archivo'}". Formatos válidos: MusicXML (.musicxml, .xml) y ChordPro (.chordpro, .pro, .crd).`,
+          message: `Formato de archivo no soportado para "${filename ?? 'archivo'}". Formatos válidos: MusicXML (.musicxml, .xml), ChordPro (.chordpro, .pro, .crd) y Tablatura ASCII (.tab, .ascii).`,
           context: { filename },
         },
       };

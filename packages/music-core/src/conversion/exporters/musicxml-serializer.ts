@@ -155,7 +155,7 @@ export class CanonicalToMusicXmlSerializer {
         // Armadura de clave (solo si se conoce en el compás, CERO Do Mayor inventado)
         if (measure?.keySignature && (isFirstMeasure || keyChanged)) {
           const fifths = measure.keySignature.keySignature.accidentalCount;
-          const mode = measure.keySignature.mode.toLowerCase();
+          const mode = measure.keySignature.mode === 'NATURAL_MINOR' ? 'minor' : 'major';
           xmlLines.push('        <key>');
           xmlLines.push(`          <fifths>${fifths}</fifths>`);
           xmlLines.push(`          <mode>${mode}</mode>`);

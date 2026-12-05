@@ -218,16 +218,24 @@ export function resolveEffectiveViewRepresentation(
   const totalNotes = song.measures.reduce((acc, m) => acc + m.getAllNotes().length, 0);
   const totalChords = song.measures.reduce((acc, m) => acc + m.chords.length, 0);
   const totalLyrics = song.measures.reduce((acc, m) => acc + m.lyrics.length, 0);
+  const rawUnaligned = (song.metadata as Record<string, unknown> | undefined)?.unalignedLyrics;
+  const hasUnalignedLyrics = Array.isArray(rawUnaligned)
+    ? rawUnaligned.length > 0
+    : typeof rawUnaligned === 'string' && rawUnaligned.trim().length > 0;
 
   const hasNotes = totalNotes > 0;
   const hasChords = totalChords > 0;
-  const hasLyrics = totalLyrics > 0;
+  const hasLyrics = totalLyrics > 0 || hasUnalignedLyrics;
 
   // 1. Verificar si la representación primaria solicitada es directamente soportada
   let isPrimarySupported = false;
   let reason = '';
 
-  if (requestedPrimary === 'STANDARD_NOTATION' || requestedPrimary === 'GRAND_STAFF') {
+  if (
+    requestedPrimary === 'STANDARD_NOTATION' ||
+    requestedPrimary === 'GRAND_STAFF' ||
+    requestedPrimary === 'PERCUSSION_NOTATION'
+  ) {
     if (!instrumentProfile.isRepresentationSupported(requestedPrimary)) {
       reason = `El instrumento "${instrumentProfile.name}" no soporta notación en pentagrama.`;
     } else if (!hasNotes) {

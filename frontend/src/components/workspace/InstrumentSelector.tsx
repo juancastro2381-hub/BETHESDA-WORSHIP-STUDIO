@@ -47,8 +47,8 @@ export const InstrumentSelector: React.FC<InstrumentSelectorProps> = ({
           'acoustic_piano',
           'alto_sax',
           'lead_vocal',
-          'electric_bass',
-          'drum_kit',
+          'bass',
+          'drums',
         ].map((id) => {
           const inst = availableInstruments.find((i) => i.id === id);
           if (!inst) return null;

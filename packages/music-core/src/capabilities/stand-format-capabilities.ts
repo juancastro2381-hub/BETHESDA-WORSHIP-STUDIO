@@ -172,9 +172,12 @@ export class StandFormatCapabilityResolver {
     const measuresWithLyrics = song.measures.filter((m) => m.lyrics.length > 0).length;
     const lyricCoverageRatio = song.measures.length > 0 ? measuresWithLyrics / song.measures.length : 0;
     const meta = (song.metadata ?? {}) as Record<string, unknown>;
-    const unalignedLyrics = Array.isArray(meta['unalignedLyrics']) ? meta['unalignedLyrics'] : [];
+    const rawUnaligned = meta['unalignedLyrics'];
+    const hasUnalignedContent = Array.isArray(rawUnaligned)
+      ? rawUnaligned.length > 0
+      : typeof rawUnaligned === 'string' && rawUnaligned.trim().length > 0;
     const hasUnalignedLyrics =
-      unalignedLyrics.length > 0 || meta['lyricAlignmentStatus'] === 'UNALIGNED';
+      hasUnalignedContent || meta['lyricAlignmentStatus'] === 'UNALIGNED';
 
     let detectedChordCount = 0;
     let estimatedChordCount = 0;
@@ -248,7 +251,12 @@ export class StandFormatCapabilityResolver {
   ): StandFormatCapabilityDescriptor {
     const meta = (song.metadata ?? {}) as Record<string, unknown>;
     const isGrandStaff = instrumentProfile.isRepresentationSupported('GRAND_STAFF');
-    const targetRep = isGrandStaff ? 'GRAND_STAFF' : 'STANDARD_NOTATION';
+    const isPercussion = instrumentProfile.isRepresentationSupported('PERCUSSION_NOTATION') || instrumentProfile.isPercussion;
+    const targetRep = isPercussion
+      ? 'PERCUSSION_NOTATION'
+      : isGrandStaff
+        ? 'GRAND_STAFF'
+        : 'STANDARD_NOTATION';
     const supportedByInstrument = instrumentProfile.isRepresentationSupported(targetRep);
     const hasPending = Boolean(options.pendingProposalFormats?.includes('STAFF_NOTATION'));
     const hasRejected = Boolean(options.rejectedProposalFormats?.includes('STAFF_NOTATION'));
@@ -501,7 +509,9 @@ export class StandFormatCapabilityResolver {
 
     const unalignedLyricsCount = Array.isArray(meta['unalignedLyrics'])
       ? (meta['unalignedLyrics'] as unknown[]).length
-      : 0;
+      : typeof meta['unalignedLyrics'] === 'string' && meta['unalignedLyrics'].trim().length > 0
+        ? meta['unalignedLyrics'].trim().split(/\r?\n/).length
+        : 0;
 
     if (summary.chordCount > 0 && summary.lyricSyllableCount === 0 && !summary.hasUnalignedLyrics) {
       return {

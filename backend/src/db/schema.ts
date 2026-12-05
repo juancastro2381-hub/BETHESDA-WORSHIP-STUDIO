@@ -587,6 +587,7 @@ export const audioAssets = pgTable(
     index('idx_audio_assets_song_id').on(table.songId),
     index('idx_audio_assets_uploaded_by').on(table.uploadedByUserId),
     index('idx_audio_assets_created_at').on(table.createdAt),
+    index('idx_audio_assets_song_checksum').on(table.songId, table.checksumSha256),
   ]
 );
 
@@ -992,6 +993,10 @@ export const omrProposals = pgTable(
     reviewStatus: omrProposalStatusEnum('review_status').notNull().default('DRAFT'),
     rawPayload: jsonb('raw_payload').notNull().default({}),
     canonicalSongId: uuid('canonical_song_id').references(() => songs.id, { onDelete: 'restrict' }),
+    audioAssetId: uuid('audio_asset_id').references(() => audioAssets.id, { onDelete: 'set null' }),
+    songId: uuid('song_id').references(() => songs.id, { onDelete: 'set null' }),
+    casAnalysisKey: text('cas_analysis_key'),
+    qualityReport: jsonb('quality_report'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
     reviewedByUserId: uuid('reviewed_by_user_id').references(() => users.id, { onDelete: 'set null' }),
@@ -1003,6 +1008,8 @@ export const omrProposals = pgTable(
     index('idx_omr_proposals_review_status').on(table.reviewStatus),
     index('idx_omr_proposals_created_at').on(table.createdAt),
     uniqueIndex('idx_omr_proposals_canonical_song_id').on(table.canonicalSongId),
+    index('idx_omr_proposals_audio_asset_id').on(table.audioAssetId),
+    index('idx_omr_proposals_song_id').on(table.songId),
   ]
 );
 

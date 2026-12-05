@@ -485,22 +485,32 @@ export const VisualDocumentStand: React.FC<VisualDocumentStandProps> = ({
               )}
             </div>
           ) : isPdf && resolvedBlobUrl ? (
-            /* Visualización de PDF: Distinción de modo SINGLE vs CONTINUOUS */
-            viewMode === 'CONTINUOUS' ? (
-              <iframe
-                key={`${resolvedBlobUrl}-continuous`}
-                src={`${resolvedBlobUrl}#page=${currentPage}&view=FitH&pagemode=none&toolbar=0&navpanes=0`}
-                className="visual-pdf-embed continuous"
-                title={`Partitura PDF: ${title} — Flujo Continuo`}
-              />
-            ) : (
-              <iframe
-                key={`${resolvedBlobUrl}-single-p${currentPage}`}
-                src={`${resolvedBlobUrl}#page=${currentPage}&view=Fit&toolbar=0&navpanes=0`}
-                className="visual-pdf-embed single"
-                title={`Partitura PDF: ${title} — Página ${currentPage} de ${totalPages}`}
-              />
-            )
+            /* Visualización de PDF: envuelto en altura desplazable dentro de .visual-document-viewport para soportar autoscroll del atril */
+            <div
+              className="visual-pdf-scroll-wrapper"
+              style={{
+                width: '100%',
+                minHeight: viewMode === 'CONTINUOUS' ? `${Math.max(1, totalPages) * 1050}px` : '1020px',
+              }}
+            >
+              {viewMode === 'CONTINUOUS' ? (
+                <iframe
+                  key={`${resolvedBlobUrl}-continuous`}
+                  src={`${resolvedBlobUrl}#page=${currentPage}&view=FitH&pagemode=none&toolbar=0&navpanes=0`}
+                  className="visual-pdf-embed continuous"
+                  style={{ width: '100%', height: `${Math.max(1, totalPages) * 1050}px`, border: 'none' }}
+                  title={`Partitura PDF: ${title} — Flujo Continuo`}
+                />
+              ) : (
+                <iframe
+                  key={`${resolvedBlobUrl}-single-p${currentPage}`}
+                  src={`${resolvedBlobUrl}#page=${currentPage}&view=Fit&toolbar=0&navpanes=0`}
+                  className="visual-pdf-embed single"
+                  style={{ width: '100%', height: '1020px', border: 'none' }}
+                  title={`Partitura PDF: ${title} — Página ${currentPage} de ${totalPages}`}
+                />
+              )}
+            </div>
           ) : viewMode === 'CONTINUOUS' && pages && pages.length > 1 ? (
             /* Modo CONTINUO para secuencia de imágenes raster multipágina */
             <div className="visual-continuous-wrapper">

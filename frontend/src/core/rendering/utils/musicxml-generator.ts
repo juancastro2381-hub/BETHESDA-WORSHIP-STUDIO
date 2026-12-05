@@ -116,7 +116,7 @@ ${partsXml}
           xml += `        <clef number="2">\n          <sign>F</sign>\n          <line>4</line>\n        </clef>\n`;
         } else {
           const clef = measure.clefs[0] ?? 'TREBLE';
-          const sign = clef === 'BASS' ? 'F' : 'G';
+          const sign = clef === 'PERCUSSION' ? 'percussion' : clef === 'BASS' ? 'F' : 'G';
           const line = clef === 'BASS' ? '4' : '2';
           xml += `        <clef>\n          <sign>${sign}</sign>\n          <line>${line}</line>\n        </clef>\n`;
         }
@@ -146,11 +146,12 @@ ${partsXml}
     }
 
     // Agregar notas o silencios
+    const isPercussionMeasure = measure.clefs[0] === 'PERCUSSION';
     if (measure.notes.length === 0) {
       // Compás sin melodía (ej. ChordPro lead sheet): agregar un silencio de compás completo
       xml += `      <note>\n`;
       xml += `        <rest measure="yes"/>\n`;
-      xml += `        <duration>${measure.durationTicks}</duration>\n`;
+      xml += `        <duration>${measure.durationTicks ?? 1920}</duration>\n`;
       xml += `        <voice>1</voice>\n`;
       if (isGrandStaff) xml += `        <staff>1</staff>\n`;
       xml += `      </note>\n`;
@@ -161,13 +162,20 @@ ${partsXml}
         const octave = note.writtenPitch.octave;
 
         xml += `      <note>\n`;
-        xml += `        <pitch>\n`;
-        xml += `          <step>${step}</step>\n`;
-        if (alter !== 0) {
-          xml += `          <alter>${alter}</alter>\n`;
+        if (isPercussionMeasure) {
+          xml += `        <unpitched>\n`;
+          xml += `          <display-step>${step}</display-step>\n`;
+          xml += `          <display-octave>${octave}</display-octave>\n`;
+          xml += `        </unpitched>\n`;
+        } else {
+          xml += `        <pitch>\n`;
+          xml += `          <step>${step}</step>\n`;
+          if (alter !== 0) {
+            xml += `          <alter>${alter}</alter>\n`;
+          }
+          xml += `          <octave>${octave}</octave>\n`;
+          xml += `        </pitch>\n`;
         }
-        xml += `          <octave>${octave}</octave>\n`;
-        xml += `        </pitch>\n`;
         xml += `        <duration>${note.durationTicks ?? 480}</duration>\n`;
         xml += `        <voice>${note.voice}</voice>\n`;
         xml += `        <type>${MusicXmlGenerator.ticksToNoteType(note.durationTicks ?? 480)}</type>\n`;

@@ -5,7 +5,7 @@
 
 import { CanonicalMusicPayload } from '../canonical-model/canonical-music-payload.ts';
 
-export type ImportFormat = 'MUSIC_XML' | 'CHORD_PRO' | 'MIDI' | 'PDF' | 'IMAGE' | 'TABLATURE';
+export type ImportFormat = 'MUSIC_XML' | 'CHORD_PRO' | 'MIDI' | 'PDF' | 'IMAGE' | 'TABLATURE' | 'TXT_LYRICS';
 
 export type IngestionStatus = 'SUCCESS' | 'SUCCESS_WITH_WARNINGS' | 'FAILED';
 

@@ -168,17 +168,28 @@ export class FormatCapabilitiesEvaluator {
         return 'UNKNOWN_UNSUPPORTED';
       }
 
-      // 2.2 ChordPro (directivas {title:...} o acordes [A-G])
+      // 2.2 Extensiones explícitas de ChordPro o Tablatura ASCII antes de heurísticas de texto
+      if (
+        lowerName.endsWith('.tab') ||
+        lowerName.endsWith('.ascii')
+      ) {
+        return 'TABLATURE_ASCII';
+      }
+
+      // 2.3 ChordPro (extensiones o directivas {title:...} o acordes reales [A-G][quality?], evitando confundir [Coro]/[Final] en .txt)
       if (
         lowerName.endsWith('.cho') ||
         lowerName.endsWith('.crd') ||
+        lowerName.endsWith('.pro') ||
+        lowerName.endsWith('.chopro') ||
+        lowerName.endsWith('.chordpro') ||
         /\{(title|key|tempo|start_of_chorus|soc|sov|start_of_verse|artist):/i.test(trimmed) ||
-        /\[[A-G][b#]?[^\]]*\]/.test(trimmed)
+        /\[[A-G][b#]?(?:maj|min|m|dim|aug|sus|add|7|9|11|13|6|5|4|2)*(?:\/[A-G][b#]?)?\]/.test(trimmed)
       ) {
         return 'STRUCTURED_CHORDPRO';
       }
 
-      // 2.3 JSON canónico de notas escritas
+      // 2.4 JSON canónico de notas escritas
       if (lowerName.endsWith('.json') || (trimmed.startsWith('{') && trimmed.includes('"'))) {
         try {
           const parsed = JSON.parse(trimmed);
@@ -199,8 +210,8 @@ export class FormatCapabilitiesEvaluator {
         }
       }
 
-      // 2.4 Tablatura ASCII
-      if (lowerName.endsWith('.tab') || lowerName.endsWith('.ascii') || /\|[-0-9pbrh\/]{4,}\|/.test(trimmed)) {
+      // 2.5 Detección heurística de Tablatura ASCII en texto sin extensión .tab
+      if (/\|[-0-9pbrh\/]{4,}\|/.test(trimmed)) {
         return 'TABLATURE_ASCII';
       }
 

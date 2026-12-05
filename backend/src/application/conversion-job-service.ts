@@ -754,9 +754,14 @@ export class ConversionJobService {
     return 'text/plain';
   }
 
-  private mapCategoryToFormat(targetFormat: string): 'MUSIC_XML' | 'CHORD_PRO' | 'INTERNAL' | 'PDF' | 'IMAGE' {
+  private mapCategoryToFormat(
+    targetFormat: string
+  ): 'MUSIC_XML' | 'CHORD_PRO' | 'MIDI' | 'TABLATURE' | 'TXT_LYRICS' | 'INTERNAL' | 'PDF' | 'IMAGE' {
     if (targetFormat === 'MUSIC_XML') return 'MUSIC_XML';
-    if (targetFormat === 'CHORD_PRO' || targetFormat === 'LYRICS_ONLY') return 'CHORD_PRO';
+    if (targetFormat === 'CHORD_PRO') return 'CHORD_PRO';
+    if (targetFormat === 'LYRICS_ONLY') return 'TXT_LYRICS';
+    if (targetFormat === 'MIDI') return 'MIDI';
+    if (targetFormat === 'TABLATURE') return 'TABLATURE';
     return 'INTERNAL';
   }
 }

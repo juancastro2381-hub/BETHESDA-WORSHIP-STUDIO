@@ -752,6 +752,205 @@ export class MusicXmlImporter implements MusicImporter {
         );
       }
 
+      // 3b. GATE 6: Importar partes adicionales (<part id="P2..Pn">) para preservar arreglos multi-instrumento completos
+      const finalInstrumentTracks: InstrumentTrack[] = [...instrumentTracks];
+      if (parts.length > 0 && finalInstrumentTracks[0]) {
+        const primaryVoiceSet = new Set<number>();
+        for (const m of canonicalMeasures) {
+          for (const v of m.voices) {
+            primaryVoiceSet.add(v.id);
+          }
+        }
+        const p0ClefAttr = parts[0]?.childrenNamed('measure')[0]?.child('attributes')?.child('clef')?.childText('sign')?.toLowerCase();
+        const p0Clef =
+          p0ClefAttr === 'f' ? 'BASS' : p0ClefAttr === 'percussion' ? 'PERCUSSION' : finalInstrumentTracks[0].clef;
+        finalInstrumentTracks[0] = new InstrumentTrack({
+          id: finalInstrumentTracks[0].id,
+          name: finalInstrumentTracks[0].name,
+          family: finalInstrumentTracks[0].family,
+          clef: p0Clef,
+          voiceIds: primaryVoiceSet.size > 0 ? Array.from(primaryVoiceSet).sort((a, b) => a - b) : [1],
+          staffCount: finalInstrumentTracks[0].staffCount,
+          ...(finalInstrumentTracks[0].channel !== undefined ? { channel: finalInstrumentTracks[0].channel } : {}),
+          isPercussion: p0Clef === 'PERCUSSION' || finalInstrumentTracks[0].isPercussion,
+        });
+      }
+
+      for (let pIdx = 1; pIdx < parts.length; pIdx++) {
+        const extraPart = parts[pIdx]!;
+        const extraPartId = extraPart.attr('id') ?? `P${pIdx + 1}`;
+        const voiceOffset = pIdx * 100;
+        const extraMeasures = extraPart.childrenNamed('measure');
+        let extraDivisions = activeDivisions;
+        const partVoiceIds = new Set<number>();
+        let detectedPartClef = finalInstrumentTracks[pIdx]?.clef;
+        let detectedIsPerc = finalInstrumentTracks[pIdx]?.isPercussion ?? false;
+
+        for (let mIdx = 0; mIdx < canonicalMeasures.length && mIdx < extraMeasures.length; mIdx++) {
+          const masterMeasure = canonicalMeasures[mIdx]!;
+          const pmEl = extraMeasures[mIdx]!;
+          const pAttrs = pmEl.child('attributes');
+          if (pAttrs) {
+            const pDiv = pAttrs.childInt('divisions');
+            if (pDiv !== undefined && pDiv > 0) extraDivisions = pDiv;
+            const pClef = pAttrs.child('clef');
+            const clefSign = pClef?.childText('sign')?.trim().toLowerCase();
+            if (clefSign === 'f') detectedPartClef = 'BASS';
+            else if (clefSign === 'percussion') {
+              detectedPartClef = 'PERCUSSION';
+              detectedIsPerc = true;
+            }
+          }
+
+          const extraVoiceMap = new Map<number, (Note | Rest)[]>();
+          const extraLyrics: LyricSyllable[] = [];
+          let curInMeasure = 0;
+          let lastExtraTick = 0;
+          let extraNoteSeq = 1;
+          const baseStart = masterMeasure.startTick ?? 0;
+
+          for (const ch of pmEl.children) {
+            if (ch.name === 'note') {
+              const isRest = ch.child('rest') !== undefined;
+              const isChord = ch.child('chord') !== undefined;
+              const localVoice = ch.childInt('voice') ?? 1;
+              const mappedVoice = voiceOffset + localVoice;
+              const staffId = ch.childInt('staff') ?? 1;
+              const nStart = isChord ? lastExtraTick : baseStart + curInMeasure;
+              const durDiv = ch.childInt('duration') ?? 0;
+              if (durDiv <= 0) continue;
+              const durTicks = Math.max(1, Math.round((durDiv * CANONICAL_TPQN) / Math.max(1, extraDivisions)));
+
+              if (isRest) {
+                partVoiceIds.add(mappedVoice);
+                if (!extraVoiceMap.has(mappedVoice)) extraVoiceMap.set(mappedVoice, []);
+                extraVoiceMap.get(mappedVoice)!.push(
+                  new Rest({
+                    id: `r_${extraPartId}_m${masterMeasure.number}_v${mappedVoice}_${extraNoteSeq++}`,
+                    startTick: nStart,
+                    durationTicks: durTicks,
+                    voice: mappedVoice,
+                    staff: staffId,
+                  })
+                );
+                if (!isChord) {
+                  lastExtraTick = nStart;
+                  curInMeasure += durTicks;
+                }
+                continue;
+              }
+
+              const pitchEl = ch.child('pitch');
+              const unpitchedEl = ch.child('unpitched');
+              let pitch: Pitch | null = null;
+              if (pitchEl) {
+                const stepRaw = pitchEl.childText('step')?.trim().toUpperCase();
+                const octave = pitchEl.childInt('octave');
+                if (stepRaw && ['A', 'B', 'C', 'D', 'E', 'F', 'G'].includes(stepRaw) && octave !== undefined) {
+                  const alter = pitchEl.childInt('alter') ?? 0;
+                  pitch = new Pitch(new NoteName(stepRaw as BaseNoteLetter, Accidental.fromSemitones(alter)), octave);
+                }
+              } else if (unpitchedEl) {
+                const dStep = unpitchedEl.childText('display-step')?.trim().toUpperCase();
+                const dOct = unpitchedEl.childInt('display-octave');
+                if (dStep && ['A', 'B', 'C', 'D', 'E', 'F', 'G'].includes(dStep) && dOct !== undefined) {
+                  pitch = new Pitch(new NoteName(dStep as BaseNoteLetter, Accidental.fromSemitones(0)), dOct);
+                  detectedIsPerc = true;
+                }
+              }
+
+              if (pitch) {
+                partVoiceIds.add(mappedVoice);
+                const noteId = `n_${extraPartId}_m${masterMeasure.number}_v${mappedVoice}_${extraNoteSeq++}`;
+                if (!extraVoiceMap.has(mappedVoice)) extraVoiceMap.set(mappedVoice, []);
+                extraVoiceMap.get(mappedVoice)!.push(
+                  new Note({
+                    id: noteId,
+                    pitch,
+                    startTick: nStart,
+                    durationTicks: durTicks,
+                    voice: mappedVoice,
+                    staff: staffId,
+                    velocity: 80,
+                    tie: ch.child('tie')?.attr('type') === 'start' ? 'START' : ch.child('tie')?.attr('type') === 'stop' ? 'STOP' : 'NONE',
+                  })
+                );
+                const lyricEl = ch.childrenNamed('lyric')[0];
+                const lyricTxt = lyricEl?.childText('text');
+                if (lyricTxt) {
+                  extraLyrics.push(
+                    new LyricSyllable({
+                      id: `syl_${extraPartId}_m${masterMeasure.number}_${lyricSequence}`,
+                      text: lyricTxt,
+                      isHyphenated: false,
+                      boundNoteId: noteId,
+                      measureNumber: masterMeasure.number,
+                      tickOffset: curInMeasure,
+                      sequenceNumber: lyricSequence++,
+                    })
+                  );
+                }
+              }
+              if (!isChord) {
+                lastExtraTick = nStart;
+                curInMeasure += durTicks;
+              }
+            } else if (ch.name === 'backup') {
+              const dur = ch.childInt('duration') ?? 0;
+              curInMeasure = Math.max(0, curInMeasure - Math.round((dur * CANONICAL_TPQN) / Math.max(1, extraDivisions)));
+            } else if (ch.name === 'forward') {
+              const dur = ch.childInt('duration') ?? 0;
+              curInMeasure += Math.round((dur * CANONICAL_TPQN) / Math.max(1, extraDivisions));
+            }
+          }
+
+          if (extraVoiceMap.size > 0 || extraLyrics.length > 0) {
+            const extraVoices = Array.from(extraVoiceMap.entries()).map(([vid, evs]) => new Voice(vid, evs));
+            canonicalMeasures[mIdx] = new Measure({
+              number: masterMeasure.number,
+              timeSignature: masterMeasure.timeSignature,
+              keySignature: masterMeasure.keySignature,
+              startTick: masterMeasure.startTick,
+              durationTicks: masterMeasure.durationTicks,
+              voices: [...masterMeasure.voices, ...extraVoices],
+              chords: [...masterMeasure.chords],
+              lyrics: [...masterMeasure.lyrics, ...extraLyrics],
+              ...(masterMeasure.repeatStart !== undefined ? { repeatStart: masterMeasure.repeatStart } : {}),
+              ...(masterMeasure.repeatEnd !== undefined ? { repeatEnd: masterMeasure.repeatEnd } : {}),
+              ...(masterMeasure.endingNumber !== undefined ? { endingNumber: masterMeasure.endingNumber } : {}),
+            });
+          }
+        }
+
+        const existingTrack = finalInstrumentTracks[pIdx];
+        const resolvedVoices = partVoiceIds.size > 0 ? Array.from(partVoiceIds).sort((a, b) => a - b) : [voiceOffset + 1];
+        if (existingTrack) {
+          const resolvedChannel = detectedIsPerc ? 9 : existingTrack.channel;
+          finalInstrumentTracks[pIdx] = new InstrumentTrack({
+            id: existingTrack.id,
+            name: existingTrack.name,
+            family: existingTrack.family,
+            clef: detectedPartClef ?? existingTrack.clef,
+            voiceIds: resolvedVoices,
+            staffCount: existingTrack.staffCount,
+            ...(resolvedChannel !== undefined ? { channel: resolvedChannel } : {}),
+            isPercussion: detectedIsPerc,
+          });
+        } else {
+          finalInstrumentTracks.push(
+            new InstrumentTrack({
+              id: `track_${extraPartId.toLowerCase()}`,
+              name: `Instrumento ${pIdx + 1}`,
+              family: detectedIsPerc ? 'DRUMS' : 'OTHER',
+              clef: detectedPartClef ?? 'TREBLE',
+              voiceIds: resolvedVoices,
+              ...(detectedIsPerc ? { channel: 9 } : {}),
+              isPercussion: detectedIsPerc,
+            })
+          );
+        }
+      }
+
       if (tempoEvents.length === 0 && !options?.defaultBpm) {
         diagnostics.addInfo(
           'UNRESOLVED_TEMPO',
@@ -784,7 +983,7 @@ export class MusicXmlImporter implements MusicImporter {
         timeline,
         sections: consolidatedSections,
         measures: canonicalMeasures,
-        instrumentTracks,
+        instrumentTracks: finalInstrumentTracks,
       });
 
       // Validación con CanonicalModelValidator

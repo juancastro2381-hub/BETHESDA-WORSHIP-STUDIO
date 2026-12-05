@@ -15,7 +15,8 @@ export type SongSourceFormat =
   | 'MIDI'
   | 'AUDIO'
   | 'VIDEO_URL'
-  | 'TABLATURE';
+  | 'TABLATURE'
+  | 'TXT_LYRICS';
 
 export interface SongEntity {
   id: string;

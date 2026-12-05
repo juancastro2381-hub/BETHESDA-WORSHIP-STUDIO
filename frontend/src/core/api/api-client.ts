@@ -1290,6 +1290,41 @@ export class BethesdaApiClient {
   }
 
   /**
+   * Recupera el payload canónico y contenido exportado desde CAS/servidor para vista previa y Atril Digital (GATE 6).
+   */
+  public async getConversionJobPayload(jobId: string): Promise<{
+    jobId: string;
+    status: string;
+    targetFormat: string | null;
+    filename: string;
+    mimeType: string;
+    isBinary: boolean;
+    canonicalPayload: any | null;
+    data: string | null;
+    diagnostics: any[];
+  }> {
+    const res = await this.fetchWithAuth(`/conversion/jobs/${encodeURIComponent(jobId)}/payload`, {
+      method: 'GET',
+    });
+    if (!res.ok) {
+      throw await ApiError.fromResponse(res);
+    }
+    const json = await res.json();
+    return json.data;
+  }
+
+  /**
+   * Consulta el registro autoritativo de formatos soportados del backend (GATE 6).
+   */
+  public async getIngestionFormats(): Promise<{ registryVersion: string; formats: any[] }> {
+    const res = await this.fetchWithAuth('/ingestion/formats', { method: 'GET' });
+    if (!res.ok) {
+      throw await ApiError.fromResponse(res);
+    }
+    return await res.json();
+  }
+
+  /**
    * Descarga el archivo generado por el trabajo de conversión completado.
    */
   public async downloadConversionOutput(jobId: string): Promise<{
@@ -1370,6 +1405,9 @@ export class BethesdaApiClient {
       keyOverride?: string;
       bpmOverride?: number;
       timeSignatureOverride?: string;
+      separationMode?: 'auto' | 'full' | 'disabled';
+      enableLyricsAsr?: boolean;
+      languageHint?: string;
     }
   ): Promise<AudioDraftProposalDTO> {
     const res = await this.fetchWithAuth(`/audio/${encodeURIComponent(audioId)}/analyze`, {
@@ -1377,6 +1415,64 @@ export class BethesdaApiClient {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params ?? {}),
     });
+    if (!res.ok) {
+      throw await ApiError.fromResponse(res);
+    }
+    const json = await res.json();
+    return json.data;
+  }
+
+  /**
+   * Inicia análisis acústico asíncrono (HTTP 202) para pistas largas con separación multi-instrumento.
+   */
+  public async startAsyncAudioAnalysis(
+    audioId: string,
+    params?: {
+      verifiedLyrics?: string;
+      selectedInstrument?: 'GUITAR' | 'BASS' | 'PIANO' | 'VOCAL';
+      titleOverride?: string;
+      keyOverride?: string;
+      bpmOverride?: number;
+      timeSignatureOverride?: string;
+      separationMode?: 'auto' | 'full' | 'disabled';
+      enableLyricsAsr?: boolean;
+      languageHint?: string;
+    }
+  ): Promise<AudioJobStatusDTO> {
+    const res = await this.fetchWithAuth(`/audio/${encodeURIComponent(audioId)}/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...(params ?? {}), async: true }),
+    });
+    if (!res.ok) {
+      throw await ApiError.fromResponse(res);
+    }
+    const json = await res.json();
+    return json.data;
+  }
+
+  /**
+   * Consulta el estado en curso de un trabajo asíncrono de análisis/transcripción de audio.
+   */
+  public async getAudioJobStatus(jobId: string): Promise<AudioJobStatusDTO> {
+    const res = await this.fetchWithAuth(`/audio/jobs/${encodeURIComponent(jobId)}`, {
+      method: 'GET',
+    });
+    if (!res.ok) {
+      throw await ApiError.fromResponse(res);
+    }
+    const json = await res.json();
+    return json.data;
+  }
+
+  /**
+   * Obtiene un borrador específico de análisis/transcripción de audio por su ID.
+   */
+  public async getAudioDraft(audioId: string, proposalId: string): Promise<AudioDraftProposalDTO> {
+    const res = await this.fetchWithAuth(
+      `/audio/${encodeURIComponent(audioId)}/drafts/${encodeURIComponent(proposalId)}`,
+      { method: 'GET' }
+    );
     if (!res.ok) {
       throw await ApiError.fromResponse(res);
     }
@@ -1805,6 +1901,83 @@ export interface AudioAnalysisSummaryDTO {
     details: Record<string, unknown>;
   }>;
   readonly warnings: string[];
+  readonly tracks?: Array<{
+    trackId: string;
+    stemName: string;
+    displayName: string;
+    family: string;
+    midiChannel: number;
+    isPercussion: boolean;
+    confidence: number;
+    status: 'DETECTED' | 'ESTIMATED' | 'AMBIGUOUS' | 'UNSUPPORTED';
+    notesCount: number;
+  }>;
+  readonly qualityReport?: AudioQualityReportDTO;
+  readonly asrLyrics?: AudioAsrLyricsDTO | null;
+  readonly separationModel?: string;
+}
+
+export interface AudioJobStatusDTO {
+  readonly jobId: string;
+  readonly status: string;
+  readonly progress: number;
+  readonly workflowState: AudioConversionWorkflowStateDTO;
+  readonly proposalId: string | null;
+  readonly audioAssetId: string | null;
+  readonly songId: string | null;
+  readonly errorMessage: string | null;
+  readonly createdAt: string;
+  readonly completedAt: string | null;
+}
+
+export interface AudioQualityReportDTO {
+  readonly pipelineVersion: string;
+  readonly durationAnalyzedSec: number;
+  readonly truncatedByDurationCap: boolean;
+  readonly clippingSampleCount: number;
+  readonly silenceRatio: number;
+  readonly separationPerformed: boolean;
+  readonly separationModel: string;
+  readonly stemsDetected: string[];
+  readonly overallConfidence: number;
+  readonly subConfidences: {
+    readonly bpm: number;
+    readonly key: number;
+    readonly meter: number;
+    readonly harmony: number;
+    readonly melodyAndNotes: number;
+    readonly lyricsAsr: number;
+  };
+  readonly perInstrumentMetrics: Array<{
+    readonly trackId: string;
+    readonly displayName: string;
+    readonly family: string;
+    readonly notesCount: number;
+    readonly confidence: number;
+    readonly status: 'DETECTED' | 'ESTIMATED' | 'AMBIGUOUS' | 'UNSUPPORTED';
+    readonly isPercussion: boolean;
+  }>;
+  readonly missingOrAmbiguous: string[];
+  readonly lowConfidenceMeasures: number[];
+  readonly warnings: string[];
+}
+
+export interface AudioAsrLyricsDTO {
+  readonly executed: boolean;
+  readonly available: boolean;
+  readonly language: string | null;
+  readonly text: string;
+  readonly phrases: Array<{
+    readonly startSec: number;
+    readonly endSec: number;
+    readonly text: string;
+    readonly confidence: number;
+  }>;
+  readonly averageConfidence: number;
+  readonly status: 'DETECTED' | 'ESTIMATED' | 'AMBIGUOUS' | 'UNSUPPORTED';
+  readonly reason: string;
+  readonly source?: 'AI_ASR_DRAFT';
+  readonly requiresHumanReview?: boolean;
 }
 
 export interface AudioDraftProposalDTO {
@@ -1834,6 +2007,8 @@ export interface AudioDraftProposalDTO {
   readonly changesMadeDuringReview: AudioDraftReviewChangeRecordDTO[];
   readonly approvalMetadata: AudioDraftApprovalMetadataDTO | null;
   readonly harmonicEvidenceSummary?: HarmonicEvidenceBreakdownDTO;
+  readonly qualityReport?: AudioQualityReportDTO | null;
+  readonly asrLyrics?: AudioAsrLyricsDTO | null;
   readonly createdAt: string;
   readonly reviewedAt: string | null;
   readonly reviewedByUserId: string | null;

@@ -63,7 +63,13 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
   apiClient,
 }) => {
   const client = apiClient ?? BethesdaApiClient.getInstance();
-  const { user } = useAuth();
+  const { user, hasRole, isReadOnlyOffline } = useAuth();
+  const canMutateAudio = Boolean(user && !isReadOnlyOffline && !(typeof hasRole === 'function' && hasRole('VIEWER')));
+  const audioBlockedReason = !user
+    ? '🔒 Inicie sesión para preservar o analizar audio'
+    : isReadOnlyOffline
+      ? '🔒 Modo sin conexión de solo lectura activo'
+      : '🔒 Su rol actual (VIEWER) es de solo lectura';
   const engineRef = useRef(new ConversionEngine());
 
   // Estado del archivo cargado
@@ -343,20 +349,23 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
     setReviewActionFeedback(null);
     setShowAllChords(false);
 
+    const lowerName = file.name.toLowerCase().trim();
     const isBinaryFormat =
-      file.name.endsWith('.mid') ||
-      file.name.endsWith('.midi') ||
-      file.name.endsWith('.pdf') ||
-      file.name.endsWith('.png') ||
-      file.name.endsWith('.jpg') ||
-      file.name.endsWith('.jpeg') ||
-      file.name.endsWith('.webp') ||
-      file.name.endsWith('.tiff') ||
-      file.name.endsWith('.mp3') ||
-      file.name.endsWith('.wav') ||
-      file.name.endsWith('.m4a') ||
-      file.name.endsWith('.ogg') ||
-      file.name.endsWith('.flac');
+      lowerName.endsWith('.mid') ||
+      lowerName.endsWith('.midi') ||
+      lowerName.endsWith('.pdf') ||
+      lowerName.endsWith('.png') ||
+      lowerName.endsWith('.jpg') ||
+      lowerName.endsWith('.jpeg') ||
+      lowerName.endsWith('.webp') ||
+      lowerName.endsWith('.tiff') ||
+      lowerName.endsWith('.tif') ||
+      lowerName.endsWith('.mp3') ||
+      lowerName.endsWith('.wav') ||
+      lowerName.endsWith('.m4a') ||
+      lowerName.endsWith('.ogg') ||
+      lowerName.endsWith('.flac') ||
+      lowerName.endsWith('.aac');
 
     const reader = new FileReader();
 
@@ -577,16 +586,54 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
 
       setAudioWorkflowState('ANALYSIS_RUNNING');
       const parsedBpm = bpmOverride ? parseInt(bpmOverride, 10) : undefined;
-      const draft = await client.analyzeAndTranscribeAudio(preserved.audioId, {
+      const analyzeOpts = {
         ...(keyOverride.trim() ? { keyOverride: keyOverride.trim() } : {}),
         ...(parsedBpm && !isNaN(parsedBpm) ? { bpmOverride: parsedBpm } : {}),
         ...(timeSignatureOverride.trim() ? { timeSignatureOverride: timeSignatureOverride.trim() } : {}),
         ...(reviewVerifiedLyrics.trim() ? { verifiedLyrics: reviewVerifiedLyrics.trim() } : {}),
         selectedInstrument: reviewInstrument,
-      });
+        separationMode: 'auto' as const,
+      };
+
+      let draft: AudioDraftProposalDTO;
+      if (typeof client.startAsyncAudioAnalysis === 'function' && typeof client.getAudioJobStatus === 'function') {
+        const queued = await client.startAsyncAudioAnalysis(preserved.audioId, analyzeOpts);
+        setAudioWorkflowState(queued.workflowState ?? 'ANALYSIS_QUEUED');
+
+        const deadline = Date.now() + 330000;
+        let finalProposalId = queued.proposalId;
+        while (!finalProposalId && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 1200));
+          const st = await client.getAudioJobStatus(queued.jobId);
+          setAudioWorkflowState(st.workflowState ?? 'ANALYSIS_RUNNING');
+          if (st.status === 'FAILED') {
+            throw new Error(st.errorMessage || 'Falló el análisis acústico asíncrono en el worker Python.');
+          }
+          if (st.proposalId) {
+            finalProposalId = st.proposalId;
+            break;
+          }
+        }
+        if (!finalProposalId) {
+          throw new Error('Tiempo de espera agotado consultando el trabajo de transcripción de audio.');
+        }
+        if (typeof client.getAudioDraft === 'function') {
+          draft = await client.getAudioDraft(preserved.audioId, finalProposalId);
+        } else {
+          const allDrafts = await client.listAudioDrafts(preserved.audioId);
+          const found = allDrafts.find((d) => d.proposalId === finalProposalId) ?? allDrafts[0];
+          if (!found) {
+            throw new Error('No se encontró el borrador generado tras completar el trabajo.');
+          }
+          draft = found;
+        }
+      } else {
+        draft = await client.analyzeAndTranscribeAudio(preserved.audioId, analyzeOpts);
+      }
+
       await populateReviewFormFromDraft(draft);
       setReviewActionFeedback(
-        `Análisis Python (WS-AUDIO-02) y generación de borradores (WS-AUDIO-03) completados. Estado: ${draft.workflowState}. Revise y apruebe abajo.`
+        `Análisis local multipista y generación de borradores completados (${draft.analysisVersion}). Estado: ${draft.workflowState}. Revise y apruebe abajo.`
       );
     } catch (err: any) {
       setAudioWorkflowState('FAILED');
@@ -768,18 +815,36 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
 
           const details = job.errorDetails as any;
           if (details) {
-            let canonicalPayload: CanonicalMusicPayload | undefined;
-            if (details.canonicalPayload) {
+            let rawCanon = details.canonicalPayload;
+            let rawData = details.data;
+            let isBin = Boolean(details.isBinary);
+
+            if (!rawCanon || rawData === undefined || rawData === null) {
               try {
-                canonicalPayload = CanonicalMusicPayload.fromJSON(details.canonicalPayload);
+                const casPayload = await client.getConversionJobPayload(activeJobId);
+                if (!isMounted) return;
+                if (!rawCanon && casPayload.canonicalPayload) rawCanon = casPayload.canonicalPayload;
+                if ((rawData === undefined || rawData === null) && casPayload.data !== null) {
+                  rawData = casPayload.data;
+                  isBin = casPayload.isBinary;
+                }
+              } catch (casErr) {
+                console.warn('No se pudo hidratar payload CAS del trabajo de conversión:', casErr);
+              }
+            }
+
+            let canonicalPayload: CanonicalMusicPayload | undefined;
+            if (rawCanon) {
+              try {
+                canonicalPayload = CanonicalMusicPayload.fromJSON(rawCanon);
               } catch (e) {
                 console.warn('No se pudo hidratar canonicalPayload:', e);
               }
             }
 
-            let content: string | Uint8Array = details.data ?? '';
-            if (details.isBinary && typeof details.data === 'string') {
-              const binStr = window.atob(details.data);
+            let content: string | Uint8Array = rawData ?? '';
+            if (isBin && typeof rawData === 'string') {
+              const binStr = window.atob(rawData);
               const bytes = new Uint8Array(binStr.length);
               for (let i = 0; i < binStr.length; i++) {
                 bytes[i] = binStr.charCodeAt(i);
@@ -901,22 +966,19 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
       return;
     }
 
-    // Modo sin conexión o invitado: Transpilación local instantánea
+    // Modo sin conexión o invitado: Transpilación local instantánea preservando bytes binarios (MIDI sin UTF-8 destructivo)
     try {
       setProgress(40);
-      let contentToConvert = fileRawText;
-      if (!contentToConvert && fileRawBytes) {
-        contentToConvert = new TextDecoder().decode(fileRawBytes);
-      }
+      const sourceForEngine: string | Uint8Array | null = fileRawBytes ?? fileRawText;
 
-      if (!contentToConvert) {
+      if (!sourceForEngine) {
         throw new Error('No se pudo leer el contenido del archivo.');
       }
 
       setProgress(70);
 
       const result = engineRef.current.convertSource(
-        contentToConvert,
+        sourceForEngine,
         selectedFile.name,
         options
       );
@@ -1185,13 +1247,12 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
     }
 
     if (
-      rawError.includes('TABLATURE_INGESTION_UNSUPPORTED') ||
-      rawError.includes('tablatura')
+      rawError.includes('TABLATURE_INGESTION_UNSUPPORTED')
     ) {
       return {
-        title: 'Tablatura ASCII No Soportada Directamente',
+        title: 'Tablatura ASCII No Válida o Sin Celdas Numéricas',
         explanation:
-          'La ingesta y conversión directa de tablaturas en texto (.tab) está planificada para la Fase 2B. El atril permite visualizar digitaciones a partir de partituras canónicas.',
+          'Los archivos .tab/.ascii son admitidos por el motor de ingesta universal siempre que incluyan líneas horizontales válidas de cuerdas y trastes (ej. e|---0-2-3---|). Verifique la sintaxis de la tablatura cargada.',
         technical: rawError,
       };
     }
@@ -1322,7 +1383,7 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
               ref={fileInputRef}
               style={{ display: 'none' }}
               onChange={handleFileInputChange}
-              accept=".musicxml,.xml,.mxl,.mid,.midi,.cho,.chordpro,.crd,.pro,.pdf,.png,.jpg,.jpeg,.mp3,.wav,.m4a,.flac,.ogg,.aac"
+              accept=".musicxml,.xml,.mxl,.mid,.midi,.cho,.chordpro,.crd,.pro,.tab,.ascii,.txt,.pdf,.png,.jpg,.jpeg,.webp,.tif,.tiff,.mp3,.wav,.m4a,.flac,.ogg,.aac"
             />
 
             {selectedFile ? (
@@ -1433,7 +1494,7 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
                     )}
                 </div>
                 <div className="dropzone-secondary-text">
-                  Formatos soportados: MusicXML (.musicxml, .xml), MIDI (.mid), ChordPro (.cho, .crd), PDF, Imagen, Audio (MP3, WAV, FLAC, OGG, M4A)
+                  Formatos soportados: MusicXML (.musicxml, .xml), MIDI (.mid, .midi), Tablatura (.tab, .ascii), ChordPro (.cho, .crd, .pro), Letra (.txt), PDF, Imagen, Audio (MP3, WAV, FLAC, M4A)
                 </div>
               </div>
             )}
@@ -1463,7 +1524,7 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
                 <div className="advisory-content">
                   <strong>{sourceSummary?.label ?? 'Grabación de Audio (MP3, WAV, M4A, FLAC, OGG)'}:</strong>{' '}
                   {isAudioWorkflowActive
-                    ? 'Audio reconocido por su firma binaria. Flujo Scope 1C activo: 1) Preservación duradera con SHA-256 y streaming en Atril Digital (WS-AUDIO-01), 2) Análisis acústico Python de 10 etapas DSP (WS-AUDIO-02), y 3) Transcripción a borradores con Revisión Humana obligatoria (WS-AUDIO-03) bajo el principio de Cero Fabricación.'
+                    ? 'Audio reconocido por su firma binaria. Motor local gratuito multipista activo: 1) Preservación duradera con SHA-256 y streaming en Atril Digital (WS-AUDIO-01), 2) Separación local por instrumentos (Demucs + Basic Pitch ONNX + Viterbi CQT), y 3) Revisión Humana obligatoria antes de publicar al Atril Digital (Cero Fabricación).'
                     : sourceSummary?.advisoryNotice}
                 </div>
               </div>
@@ -1848,53 +1909,56 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
                     <button
                       type="button"
                       className="btn-execute-conversion"
+                      title={!canMutateAudio ? audioBlockedReason : undefined}
                       onClick={() => void handlePreserveAudio()}
-                      disabled={isPreservingAudio || isAnalyzingAudio || !user || (!selectedFile && !audioPreservationSuccess)}
+                      disabled={isPreservingAudio || isAnalyzingAudio || !canMutateAudio || (!selectedFile && !audioPreservationSuccess)}
                       style={{
                         background: '#2563eb',
                         cursor:
-                          isPreservingAudio || isAnalyzingAudio || !user || (!selectedFile && !audioPreservationSuccess)
+                          isPreservingAudio || isAnalyzingAudio || !canMutateAudio || (!selectedFile && !audioPreservationSuccess)
                             ? 'not-allowed'
                             : 'pointer',
                       }}
                     >
                       {isPreservingAudio
                         ? '💾 Preservando Audio Original...'
-                        : !user
-                          ? '🔒 Inicie sesión para preservar'
+                        : !canMutateAudio
+                          ? audioBlockedReason
                           : '💾 Paso 1: Preservar Audio para el Atril Digital (WS-AUDIO-01)'}
                     </button>
 
                     <button
                       type="button"
                       className="btn-execute-conversion"
+                      title={!canMutateAudio ? audioBlockedReason : undefined}
                       onClick={() => void handleAnalyzeAndTranscribeAudio(false)}
-                      disabled={isPreservingAudio || isAnalyzingAudio || !user || (!selectedFile && !audioPreservationSuccess)}
+                      disabled={isPreservingAudio || isAnalyzingAudio || !canMutateAudio || (!selectedFile && !audioPreservationSuccess)}
                       style={{
                         background: '#7c3aed',
                         cursor:
-                          isPreservingAudio || isAnalyzingAudio || !user || (!selectedFile && !audioPreservationSuccess)
+                          isPreservingAudio || isAnalyzingAudio || !canMutateAudio || (!selectedFile && !audioPreservationSuccess)
                             ? 'not-allowed'
                             : 'pointer',
                       }}
                     >
                       {isAnalyzingAudio
-                        ? '🔬 Ejecutando Análisis Python DSP (10 Etapas) y Transcripción...'
-                        : !user
-                          ? '🔒 Inicie sesión para analizar y transcribir'
-                          : '🔬 Paso 2: Analizar Audio con Python y Generar Borradores Musicales (WS-AUDIO-02/03)'}
+                        ? `🔬 Procesando IA Local Multi-Instrumento (${audioWorkflowState})...`
+                        : !canMutateAudio
+                          ? audioBlockedReason
+                          : '🔬 Paso 2: Analizar Audio con IA Local y Transcribir Multipista (WS-AUDIO-02/03)'}
                     </button>
 
                     {activeAudioDraft && (
                       <button
                         type="button"
                         className="btn-execute-conversion"
+                        title={!canMutateAudio ? audioBlockedReason : undefined}
                         onClick={() => void handleAnalyzeAndTranscribeAudio(true)}
-                        disabled={isPreservingAudio || isAnalyzingAudio || !user}
+                        disabled={isPreservingAudio || isAnalyzingAudio || !canMutateAudio}
                         style={{
                           background: '#475569',
                           fontSize: '0.82rem',
-                          cursor: isPreservingAudio || isAnalyzingAudio || !user ? 'not-allowed' : 'pointer',
+                          cursor: isPreservingAudio || isAnalyzingAudio || !canMutateAudio ? 'not-allowed' : 'pointer',
                         }}
                       >
                         🔄 Re-ejecutar Análisis Python (Generar Nuevo Borrador)
@@ -2095,6 +2159,72 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
                 ℹ️ <strong>Evaluación de Polifonía y Cero Fabricación:</strong>{' '}
                 {activeAudioDraft.analysisSummary.noteExtractionReason}
               </div>
+
+              {(activeAudioDraft.qualityReport || activeAudioDraft.analysisSummary.qualityReport) && (() => {
+                const qr = activeAudioDraft.qualityReport ?? activeAudioDraft.analysisSummary.qualityReport!;
+                return (
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      background: 'rgba(15, 23, 42, 0.55)',
+                      border: '1px solid rgba(56, 189, 248, 0.28)',
+                      borderRadius: '6px',
+                      marginBottom: '14px',
+                      fontSize: '0.78rem',
+                      color: '#e2e8f0',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px', marginBottom: '6px' }}>
+                      <strong>🎛️ Informe de Calidad Multi-Instrumento ({qr.separationPerformed ? qr.separationModel : 'Análisis Espectral Directo'})</strong>
+                      <span style={{ color: '#93c5fd' }}>
+                        Silencio: {Math.round(qr.silenceRatio * 100)}% • Clipping: {qr.clippingSampleCount} muestras
+                      </span>
+                    </div>
+                    {qr.perInstrumentMetrics.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '6px' }}>
+                        {qr.perInstrumentMetrics.map((inst) => (
+                          <span
+                            key={inst.trackId}
+                            style={{
+                              padding: '3px 8px',
+                              borderRadius: '4px',
+                              background: 'rgba(30, 41, 59, 0.9)',
+                              border: '1px solid rgba(148, 163, 184, 0.28)',
+                              fontSize: '0.74rem',
+                            }}
+                          >
+                            {inst.displayName}: <strong>{inst.notesCount}</strong> ev. ({Math.round(inst.confidence * 100)}% • {inst.status})
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {qr.missingOrAmbiguous.length > 0 && (
+                      <div style={{ color: '#cbd5e1', fontSize: '0.73rem' }}>
+                        <strong>Observaciones:</strong> {qr.missingOrAmbiguous.join(' · ')}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {(activeAudioDraft.asrLyrics || activeAudioDraft.analysisSummary.asrLyrics)?.text && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    background: 'rgba(168, 85, 247, 0.12)',
+                    border: '1px solid rgba(168, 85, 247, 0.35)',
+                    borderRadius: '6px',
+                    marginBottom: '14px',
+                    fontSize: '0.78rem',
+                    color: '#f3e8ff',
+                  }}
+                >
+                  <strong>🗣️ Borrador Lírico ASR Local (AI_ASR_DRAFT — Revisión Humana Requerida):</strong>
+                  <div style={{ marginTop: '4px', whiteSpace: 'pre-wrap' }}>
+                    {(activeAudioDraft.asrLyrics ?? activeAudioDraft.analysisSummary.asrLyrics)?.text}
+                  </div>
+                </div>
+              )}
 
               {/* 3. Línea de Tiempo de Acordes Reconocidos */}
               {activeAudioDraft.analysisSummary.chordTimeline.length > 0 && (() => {

@@ -322,8 +322,16 @@ const AnalyzeAudioBodySchema = z
     keyOverride: z.string().max(16).optional(),
     bpmOverride: z.number().int().min(20).max(300).optional(),
     timeSignatureOverride: z.string().max(16).optional(),
+    separationMode: z.enum(['auto', 'full', 'disabled']).optional(),
+    enableLyricsAsr: z.boolean().optional(),
+    languageHint: z.string().max(16).optional(),
+    async: z.boolean().optional(),
   })
   .default({});
+
+const AudioJobIdParamSchema = z.object({
+  jobId: z.string().uuid(),
+});
 
 const UpdateAudioDraftBodySchema = z.object({
   title: z.string().min(1).max(255).optional(),
@@ -846,6 +854,21 @@ export const audioRoutes: FastifyPluginAsync = async (fastify) => {
       const body = AnalyzeAudioBodySchema.parse(request.body ?? {});
       const user = request.user!;
 
+      if (body.async) {
+        const queued = await globalAudioTranscriptionService.enqueueAudioAnalysisJob(
+          id,
+          {
+            id: user.sub,
+            role: user.role,
+            email: user.email,
+          },
+          body
+        );
+        return reply.status(202).send({
+          data: queued,
+        });
+      }
+
       const draft = await globalAudioTranscriptionService.analyzeAndTranscribeAudioAsset(
         id,
         {
@@ -858,6 +881,27 @@ export const audioRoutes: FastifyPluginAsync = async (fastify) => {
 
       return reply.status(201).send({
         data: draft,
+      });
+    }
+  );
+
+  // 7b. GET /api/v1/audio/jobs/:jobId - Consultar estado de trabajo asíncrono de análisis/transcripción
+  fastify.get(
+    '/audio/jobs/:jobId',
+    {
+      preHandler: [authGuard.requirePermission('songs:read', true)],
+    },
+    async (request, reply) => {
+      const { jobId } = AudioJobIdParamSchema.parse(request.params);
+      const user = request.user!;
+      const status = await globalAudioTranscriptionService.getAudioJobStatus(jobId, {
+        id: user.sub,
+        role: user.role,
+        email: user.email,
+      });
+
+      return reply.status(200).send({
+        data: status,
       });
     }
   );

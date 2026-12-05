@@ -116,141 +116,199 @@ export class CanonicalToMusicXmlSerializer {
     }
     xmlLines.push('  </identification>');
 
-    // 4. Lista de Partes
+    // 4. Lista de Partes (soporte multi-instrumento real desde GATE 6)
+    const tracks = payload.instrumentTracks;
+    const isMultiPart = tracks.length > 1;
+    const partDescriptors = isMultiPart
+      ? tracks.map((track, idx) => ({
+          id: `P${idx + 1}`,
+          name: track.name || `Instrumento ${idx + 1}`,
+          track,
+          voiceSet: new Set(track.voiceIds),
+        }))
+      : [
+          {
+            id: 'P1',
+            name: tracks[0]?.name || payload.title,
+            track: tracks[0] ?? null,
+            voiceSet: null as Set<number> | null,
+          },
+        ];
+
     xmlLines.push('  <part-list>');
-    xmlLines.push('    <score-part id="P1">');
-    xmlLines.push(`      <part-name>${this.escapeXml(payload.title)}</part-name>`);
-    xmlLines.push('    </score-part>');
+    for (const part of partDescriptors) {
+      xmlLines.push(`    <score-part id="${part.id}">`);
+      xmlLines.push(`      <part-name>${this.escapeXml(part.name)}</part-name>`);
+      if (part.track?.isPercussion || part.track?.channel === 9) {
+        xmlLines.push(`      <midi-instrument id="${part.id}-I1">`);
+        xmlLines.push('        <midi-channel>10</midi-channel>');
+        xmlLines.push('      </midi-instrument>');
+      }
+      xmlLines.push('    </score-part>');
+    }
     xmlLines.push('  </part-list>');
 
-    // 5. Contenido de la Parte (Compases)
-    xmlLines.push('  <part id="P1">');
-
-    let previousKeySignature: string | null = null;
-    let previousTimeSignature: string | null = null;
+    // Determinar en qué parte emitir letras y armonías para no duplicar en partitura orquestal
+    const vocalPartIdx = partDescriptors.findIndex(
+      (p) => p.track?.family === 'VOCALS'
+    );
+    const lyricsPartIdx = vocalPartIdx >= 0 ? vocalPartIdx : 0;
 
     // Si no hay compases en el payload, crear al menos un compás vacío para cumplir esquema MusicXML
     const measures = payload.measures.length > 0 ? payload.measures : [null];
 
-    for (let i = 0; i < measures.length; i++) {
-      const measure = measures[i];
-      const measureNumber = measure ? measure.number : i + 1;
+    for (let pIdx = 0; pIdx < partDescriptors.length; pIdx++) {
+      const part = partDescriptors[pIdx]!;
+      const emitHarmoniesOnPart = includeHarmonies && pIdx === 0;
+      const emitLyricsOnPart = includeLyrics && pIdx === lyricsPartIdx;
 
-      xmlLines.push(`    <measure number="${measureNumber}">`);
+      xmlLines.push(`  <part id="${part.id}">`);
 
-      // Determinar si debemos emitir atributos (en el compás 1 o si cambian)
-      const isFirstMeasure = i === 0;
-      const currentKeySig = measure?.keySignature ? `${measure.keySignature.tonic.toString()}_${measure.keySignature.mode}` : null;
-      const currentTimeSig = measure?.timeSignature ? `${measure.timeSignature.numerator}/${measure.timeSignature.denominator}` : null;
+      let previousKeySignature: string | null = null;
+      let previousTimeSignature: string | null = null;
 
-      const keyChanged = currentKeySig !== null && currentKeySig !== previousKeySignature;
-      const timeChanged = currentTimeSig !== null && currentTimeSig !== previousTimeSignature;
+      for (let i = 0; i < measures.length; i++) {
+        const measure = measures[i];
+        const measureNumber = measure ? measure.number : i + 1;
 
-      if (isFirstMeasure || keyChanged || timeChanged) {
-        xmlLines.push('      <attributes>');
-        if (isFirstMeasure) {
-          xmlLines.push(`        <divisions>${CANONICAL_TPQN}</divisions>`);
-        }
+        xmlLines.push(`    <measure number="${measureNumber}">`);
 
-        // Armadura de clave (solo si se conoce en el compás, CERO Do Mayor inventado)
-        if (measure?.keySignature && (isFirstMeasure || keyChanged)) {
-          const fifths = measure.keySignature.keySignature.accidentalCount;
-          const mode = measure.keySignature.mode === 'NATURAL_MINOR' ? 'minor' : 'major';
-          xmlLines.push('        <key>');
-          xmlLines.push(`          <fifths>${fifths}</fifths>`);
-          xmlLines.push(`          <mode>${mode}</mode>`);
-          xmlLines.push('        </key>');
-          previousKeySignature = currentKeySig;
-        }
+        // Determinar si debemos emitir atributos (en el compás 1 o si cambian)
+        const isFirstMeasure = i === 0;
+        const currentKeySig = measure?.keySignature
+          ? `${measure.keySignature.tonic.toString()}_${measure.keySignature.mode}`
+          : null;
+        const currentTimeSig = measure?.timeSignature
+          ? `${measure.timeSignature.numerator}/${measure.timeSignature.denominator}`
+          : null;
 
-        // Métrica (solo si se conoce en el compás, CERO 4/4 inventado)
-        if (measure?.timeSignature && (isFirstMeasure || timeChanged)) {
-          xmlLines.push('        <time>');
-          xmlLines.push(`          <beats>${measure.timeSignature.numerator}</beats>`);
-          xmlLines.push(`          <beat-type>${measure.timeSignature.denominator}</beat-type>`);
-          xmlLines.push('        </time>');
-          previousTimeSignature = currentTimeSig;
-        }
+        const keyChanged = currentKeySig !== null && currentKeySig !== previousKeySignature;
+        const timeChanged = currentTimeSig !== null && currentTimeSig !== previousTimeSignature;
 
-        if (isFirstMeasure) {
-          xmlLines.push('        <clef>');
-          xmlLines.push('          <sign>G</sign>');
-          xmlLines.push('          <line>2</line>');
-          xmlLines.push('        </clef>');
-        }
-
-        xmlLines.push('      </attributes>');
-      }
-
-      // Tempo Map (si el primer compás tiene tempo explícito en timeline)
-      if (isFirstMeasure && !payload.timeline.tempoMap.isUnresolved && payload.timeline.tempoMap.events.length > 0) {
-        const firstTempo = payload.timeline.tempoMap.events[0];
-        if (firstTempo) {
-          xmlLines.push('      <direction placement="above">');
-          xmlLines.push('        <direction-type>');
-          xmlLines.push(`          <metronome parentheses="no"><beat-unit>quarter</beat-unit><per-minute>${firstTempo.bpm}</per-minute></metronome>`);
-          xmlLines.push('        </direction-type>');
-          xmlLines.push(`        <sound tempo="${firstTempo.bpm}"/>`);
-          xmlLines.push('      </direction>');
-        }
-      }
-
-      if (measure) {
-        // Armonías / Acordes en el compás
-        if (includeHarmonies && measure.chords.length > 0) {
-          for (const chordEvent of measure.chords) {
-            xmlLines.push(...this.serializeHarmony(chordEvent));
+        if (isFirstMeasure || keyChanged || timeChanged) {
+          xmlLines.push('      <attributes>');
+          if (isFirstMeasure) {
+            xmlLines.push(`        <divisions>${CANONICAL_TPQN}</divisions>`);
           }
-        }
 
-        // Eventos musicales: Notas y Silencios ordenados por voz y por tick
-        const notesAndRests = this.collectMeasureEvents(measure);
-        const boundLyricIds = new Set<string>();
+          // Armadura de clave (solo si se conoce en el compás, CERO Do Mayor inventado)
+          if (measure?.keySignature && (isFirstMeasure || keyChanged)) {
+            const fifths = measure.keySignature.keySignature.accidentalCount;
+            const mode = measure.keySignature.mode === 'NATURAL_MINOR' ? 'minor' : 'major';
+            xmlLines.push('        <key>');
+            xmlLines.push(`          <fifths>${fifths}</fifths>`);
+            xmlLines.push(`          <mode>${mode}</mode>`);
+            xmlLines.push('        </key>');
+            previousKeySignature = currentKeySig;
+          }
 
-        if (notesAndRests.length > 0) {
-          for (const event of notesAndRests) {
-            if (event.isRest) {
-              xmlLines.push(...this.serializeRest(event));
+          // Métrica (solo si se conoce en el compás, CERO 4/4 inventado)
+          if (measure?.timeSignature && (isFirstMeasure || timeChanged)) {
+            xmlLines.push('        <time>');
+            xmlLines.push(`          <beats>${measure.timeSignature.numerator}</beats>`);
+            xmlLines.push(`          <beat-type>${measure.timeSignature.denominator}</beat-type>`);
+            xmlLines.push('        </time>');
+            previousTimeSignature = currentTimeSig;
+          }
+
+          if (isFirstMeasure) {
+            const trackClef = part.track?.clef;
+            if (part.track?.isPercussion || trackClef === 'PERCUSSION') {
+              xmlLines.push('        <clef>');
+              xmlLines.push('          <sign>percussion</sign>');
+              xmlLines.push('          <line>2</line>');
+              xmlLines.push('        </clef>');
+            } else if (trackClef === 'BASS') {
+              xmlLines.push('        <clef>');
+              xmlLines.push('          <sign>F</sign>');
+              xmlLines.push('          <line>4</line>');
+              xmlLines.push('        </clef>');
             } else {
-              let boundLyric: LyricSyllable | undefined = undefined;
-              if (includeLyrics) {
-                boundLyric = this.findLyricForNote(event, measure);
-                if (boundLyric) {
-                  boundLyricIds.add(boundLyric.id);
-                }
-              }
-              xmlLines.push(...this.serializeNote(event, boundLyric));
+              xmlLines.push('        <clef>');
+              xmlLines.push('          <sign>G</sign>');
+              xmlLines.push('          <line>2</line>');
+              xmlLines.push('        </clef>');
             }
           }
 
-          // Emitir cualquier sílaba lírica no ligada a notas como palabras de dirección
-          if (includeLyrics) {
-            for (const lyric of measure.lyrics) {
-              if (!boundLyricIds.has(lyric.id)) {
-                xmlLines.push('      <direction placement="below">');
-                xmlLines.push('        <direction-type>');
-                xmlLines.push(`          <words font-style="italic">${this.escapeXml(lyric.text)}</words>`);
-                xmlLines.push('        </direction-type>');
-                xmlLines.push('      </direction>');
-              }
-            }
-          }
-        } else if (measure.lyrics.length > 0) {
-          // Si hay lírica sin notas melódicas (ej. cancionero de texto), emitir como palabras de dirección
-          for (const lyric of measure.lyrics) {
-            xmlLines.push('      <direction placement="below">');
+          xmlLines.push('      </attributes>');
+        }
+
+        // Tempo Map (en el primer compás del primer instrumento o único instrumento)
+        if (
+          pIdx === 0 &&
+          isFirstMeasure &&
+          !payload.timeline.tempoMap.isUnresolved &&
+          payload.timeline.tempoMap.events.length > 0
+        ) {
+          const firstTempo = payload.timeline.tempoMap.events[0];
+          if (firstTempo) {
+            xmlLines.push('      <direction placement="above">');
             xmlLines.push('        <direction-type>');
-            xmlLines.push(`          <words font-style="italic">${this.escapeXml(lyric.text)}</words>`);
+            xmlLines.push(
+              `          <metronome parentheses="no"><beat-unit>quarter</beat-unit><per-minute>${firstTempo.bpm}</per-minute></metronome>`
+            );
             xmlLines.push('        </direction-type>');
+            xmlLines.push(`        <sound tempo="${firstTempo.bpm}"/>`);
             xmlLines.push('      </direction>');
           }
         }
+
+        if (measure) {
+          // Armonías / Acordes en el compás
+          if (emitHarmoniesOnPart && measure.chords.length > 0) {
+            for (const chordEvent of measure.chords) {
+              xmlLines.push(...this.serializeHarmony(chordEvent));
+            }
+          }
+
+          // Eventos musicales: Notas y Silencios filtrados por voces de la pista en modo multi-parte
+          const notesAndRests = this.collectMeasureEvents(measure, part.voiceSet);
+          const boundLyricIds = new Set<string>();
+
+          if (notesAndRests.length > 0) {
+            for (const event of notesAndRests) {
+              if (event.isRest) {
+                xmlLines.push(...this.serializeRest(event));
+              } else {
+                let boundLyric: LyricSyllable | undefined = undefined;
+                if (emitLyricsOnPart) {
+                  boundLyric = this.findLyricForNote(event, measure);
+                  if (boundLyric) {
+                    boundLyricIds.add(boundLyric.id);
+                  }
+                }
+                xmlLines.push(...this.serializeNote(event, boundLyric));
+              }
+            }
+
+            if (emitLyricsOnPart) {
+              for (const lyric of measure.lyrics) {
+                if (!boundLyricIds.has(lyric.id)) {
+                  xmlLines.push('      <direction placement="below">');
+                  xmlLines.push('        <direction-type>');
+                  xmlLines.push(`          <words font-style="italic">${this.escapeXml(lyric.text)}</words>`);
+                  xmlLines.push('        </direction-type>');
+                  xmlLines.push('      </direction>');
+                }
+              }
+            }
+          } else if (emitLyricsOnPart && measure.lyrics.length > 0) {
+            for (const lyric of measure.lyrics) {
+              xmlLines.push('      <direction placement="below">');
+              xmlLines.push('        <direction-type>');
+              xmlLines.push(`          <words font-style="italic">${this.escapeXml(lyric.text)}</words>`);
+              xmlLines.push('        </direction-type>');
+              xmlLines.push('      </direction>');
+            }
+          }
+        }
+
+        xmlLines.push('    </measure>');
       }
 
-      xmlLines.push('    </measure>');
+      xmlLines.push('  </part>');
     }
-
-    xmlLines.push('  </part>');
     xmlLines.push('</score-partwise>');
 
     const content = xmlLines.join('\n');
@@ -267,9 +325,10 @@ export class CanonicalToMusicXmlSerializer {
     };
   }
 
-  private static collectMeasureEvents(measure: Measure): (Note | Rest)[] {
+  private static collectMeasureEvents(measure: Measure, voiceFilter?: Set<number> | null): (Note | Rest)[] {
     const events: (Note | Rest)[] = [];
     for (const voice of measure.voices) {
+      if (voiceFilter && !voiceFilter.has(voice.id)) continue;
       events.push(...voice.events);
     }
     // Ordenar de forma determinista por startTick y luego por número de voz

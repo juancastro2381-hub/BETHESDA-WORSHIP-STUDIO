@@ -16,6 +16,7 @@ import { DrizzleSongRepository } from '../../../repositories/song-repository.ts'
 import { DrizzleSongVersionRepository } from '../../../repositories/version-repository.ts';
 import { DrizzleUserRepository } from '../../../repositories/user-repository.ts';
 import { SongService } from '../../../application/song-service.ts';
+import { SUPPORTED_FORMAT_REGISTRY } from '@bethesda/music-core/ingestion';
 import { UniversalIngestionService } from '../../../application/universal-ingestion-service.ts';
 import { AuthGuard } from '../middlewares/auth-middleware.ts';
 import { JwtTokenService } from '../../../application/token-service.ts';
@@ -31,7 +32,7 @@ const IngestionUploadBodySchema = z.object({
   filename: z.string().min(1, 'El nombre de archivo es obligatorio').max(255),
   mimeType: z.string().min(1, 'El tipo MIME es obligatorio').max(128).optional(),
   sourceType: z
-    .enum(['MUSICXML', 'MIDI', 'CHORDPRO', 'PDF_SCORE', 'IMAGE_SCORE', 'AUDIO', 'TABLATURE'])
+    .enum(['MUSICXML', 'MIDI', 'CHORDPRO', 'PDF_SCORE', 'IMAGE_SCORE', 'AUDIO', 'TABLATURE', 'TXT_LYRICS'])
     .optional(),
   title: z.string().min(1).max(255).optional(),
   artist: z.string().max(255).optional(),
@@ -146,6 +147,17 @@ export const ingestionRoutes: FastifyPluginAsync = async (fastify) => {
   const versionRepo = new DrizzleSongVersionRepository();
   const songService = new SongService(songRepo, versionRepo);
   const ingestionService = new UniversalIngestionService(songService);
+
+  /**
+   * GET /api/v1/ingestion/formats
+   * Retorna el registro autoritativo de formatos soportados, extensiones, MIME, límites y firmas.
+   */
+  fastify.get('/formats', async (_request, reply) => {
+    return reply.status(200).send({
+      registryVersion: 'gate-6.0',
+      formats: SUPPORTED_FORMAT_REGISTRY,
+    });
+  });
 
   /**
    * POST /api/v1/ingestion/upload

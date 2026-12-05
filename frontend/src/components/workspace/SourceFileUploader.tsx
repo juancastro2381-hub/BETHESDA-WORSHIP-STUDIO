@@ -161,12 +161,16 @@ export const SourceFileUploader: React.FC<SourceFileUploaderProps> = ({
           if (onImportError) onImportError(errText, firstError?.code ?? 'NORMALIZATION_FAILED');
         }
       } else {
-        // 2. Archivo estructurado tradicional (MusicXML, ChordPro)
+        // 2. Archivo estructurado o binario musical (MusicXML, MIDI, ChordPro, Tablatura ASCII, Letra TXT)
         const result = await ingestionService.importBrowserFile(file);
 
         if (result.isSuccess && result.payload) {
           const stats = result.statistics;
-          const msg = `"${result.payload.title}" importada con éxito (${result.provenance.sourceFormat}, ${stats?.measureCount ?? result.payload.measures.length} compases).`;
+          const unitSummary =
+            stats?.measureCount && stats.measureCount > 0
+              ? `${stats.measureCount} compases`
+              : `${stats?.noteCount ?? result.payload.getAllNotes().length} notas`;
+          const msg = `"${result.payload.title}" importada con éxito (${result.provenance.sourceFormat}, ${unitSummary}).`;
           setSuccessInfo(msg);
           onSongImported(result.payload, {
             sourceName: file.name,
@@ -276,8 +280,8 @@ Porque para [D]siempre es su mise[G]ricordia
   return (
     <section className="source-file-uploader-card" aria-label="Importar Archivo de Partitura o Cifrado">
       <div className="uploader-header">
-        <h3 className="uploader-title">Importar Partitura / Cifrado Musical</h3>
-        <span className="uploader-badge">Fase B — MusicXML, ChordPro, PDF &amp; Imágenes</span>
+        <h3 className="uploader-title">Importar Partitura / Cifrado / MIDI / Tablatura</h3>
+        <span className="uploader-badge">MusicXML, MIDI, ChordPro, TAB, TXT, PDF &amp; Imágenes</span>
       </div>
 
       <div
@@ -293,24 +297,24 @@ Porque para [D]siempre es su mise[G]ricordia
           type="file"
           id="music-file-input"
           className="visually-hidden-input"
-          accept=".xml,.musicxml,.chordpro,.pro,.chopro,.crd,.txt,.pdf,.png,.jpg,.jpeg,.webp,.tiff,.tif"
+          accept=".xml,.musicxml,.mid,.midi,.chordpro,.pro,.chopro,.crd,.tab,.ascii,.txt,.pdf,.png,.jpg,.jpeg,.webp,.tiff,.tif"
           onChange={handleFileChange}
           disabled={isLoading}
-          aria-label="Seleccionar archivo de partitura (MusicXML, ChordPro, PDF o imagen)"
+          aria-label="Seleccionar archivo musical (MusicXML, MIDI, ChordPro, TAB, TXT, PDF o imagen)"
         />
 
         <div className="dropzone-content">
           <span className="dropzone-icon" aria-hidden="true">🎼</span>
           <p className="dropzone-instruction">
-            <strong>Arrastra tu partitura aquí</strong> o{' '}
+            <strong>Arrastra tu partitura o archivo musical aquí</strong> o{' '}
             <label htmlFor="music-file-input" className="file-browse-btn" tabIndex={0} role="button">
               examinar desde tu dispositivo
             </label>
           </p>
           <p className="dropzone-formats">
-            Soportados: <code>.musicxml</code>, <code>.chordpro</code>, <code>.pdf</code>, <code>.png</code>, <code>.jpg</code>, <code>.webp</code>, <code>.tiff</code>
+            Soportados: <code>.musicxml</code>, <code>.mid</code>, <code>.midi</code>, <code>.chordpro</code>, <code>.pro</code>, <code>.tab</code>, <code>.txt</code>, <code>.pdf</code>, <code>.png</code>, <code>.jpg</code>, <code>.webp</code>, <code>.tiff</code>
             <br />
-            <small>(Máx. 5 MB para MusicXML/ChordPro — 15 MB para PDF e Imágenes)</small>
+            <small>(Máx. 5 MB para MusicXML/MIDI/ChordPro/TAB/TXT — 15 MB para PDF e Imágenes)</small>
           </p>
         </div>
 

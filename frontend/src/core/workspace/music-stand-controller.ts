@@ -108,6 +108,8 @@ export interface ResolvedFormatMapping {
 
 const VIEW_REPRESENTATION_TO_READING_FORMAT: Partial<Record<ViewRepresentation, FrontendReadingFormat>> = {
   STANDARD_NOTATION: 'SCORE',
+  GRAND_STAFF: 'SCORE',
+  PERCUSSION_NOTATION: 'SCORE',
   CHORDS: 'CHORD_SHEET',
   LYRICS: 'LYRICS',
   TABLATURE: 'TAB',

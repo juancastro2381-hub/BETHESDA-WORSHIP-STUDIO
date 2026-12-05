@@ -45,6 +45,7 @@ import { MusicXmlIngestionAdapter } from '../domain/ingestion/adapters/musicxml/
 import { MidiIngestionAdapter } from '../domain/ingestion/adapters/midi/midi-adapter.ts';
 import { ChordProIngestionAdapter } from '../domain/ingestion/adapters/chordpro/chordpro-adapter.ts';
 import { TablatureIngestionAdapter } from '../domain/ingestion/adapters/tablature/tablature-ingestion-adapter.ts';
+import { TxtLyricsIngestionAdapter } from '../domain/ingestion/adapters/txt/txt-lyrics-adapter.ts';
 import { WrittenNotesIngestionAdapter } from '../domain/ingestion/adapters/written-notes/written-notes-adapter.ts';
 import { VisualScoreIngestionAdapter } from '../domain/ingestion/adapters/visual-score/visual-score-adapter.ts';
 import { AudioIngestionAdapter } from '../domain/ingestion/adapters/audio/audio-adapter.ts';
@@ -69,6 +70,7 @@ export class UniversalIngestionService {
     this.registerAdapter(new MidiIngestionAdapter());
     this.registerAdapter(new ChordProIngestionAdapter());
     this.registerAdapter(new TablatureIngestionAdapter());
+    this.registerAdapter(new TxtLyricsIngestionAdapter());
     this.registerAdapter(new WrittenNotesIngestionAdapter());
     this.registerAdapter(new VisualScoreIngestionAdapter(this.storageProvider));
     this.registerAdapter(new AudioIngestionAdapter(this.storageProvider));
@@ -184,6 +186,8 @@ export class UniversalIngestionService {
         return 'VIDEO_URL';
       case 'TABLATURE':
         return 'TABLATURE';
+      case 'TXT_LYRICS':
+        return 'TXT_LYRICS';
       default:
         return 'INTERNAL';
     }
@@ -259,6 +263,9 @@ export class UniversalIngestionService {
           break;
         case 'TABLATURE':
           filename = `tab_${sourceHash.slice(0, 8)}.tab`;
+          break;
+        case 'TXT_LYRICS':
+          filename = `lyrics_${sourceHash.slice(0, 8)}.txt`;
           break;
         case 'WRITTEN_NOTES':
           filename = `notes_${sourceHash.slice(0, 8)}.json`;

@@ -77,6 +77,10 @@ class WorkerRequest(BaseModel):
     sourcePath: Optional[str] = None
     expectedSha256: Optional[str] = None
     derivativeWavPath: Optional[str] = None
+    separationMode: Literal["auto", "full", "disabled"] = "auto"
+    enableStemSeparation: Optional[bool] = None
+    enableLyricsAsr: bool = False
+    languageHint: Optional[str] = None
 
 
 def _emit(payload: dict) -> None:
@@ -167,6 +171,10 @@ def handle_request_json(raw_json: str) -> int:
                 source_path=source_path,
                 expected_sha256=req.expectedSha256,
                 emit_progress=on_progress,
+                separation_mode=req.separationMode,
+                enable_stem_separation=req.enableStemSeparation,
+                enable_lyrics_asr=req.enableLyricsAsr,
+                language_hint=req.languageHint,
             )
             analysis_dict = analysis_outcome_to_dict(analysis_outcome)
             analysis_dict["pythonVersion"] = platform.python_version()

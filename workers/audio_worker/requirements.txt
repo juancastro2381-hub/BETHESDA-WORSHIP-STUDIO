@@ -1,19 +1,36 @@
-# Local Python Audio Worker Dependencies — Bethesda Worship Studio (WS-AUDIO-01)
+# Local Python Audio Worker Dependencies — Bethesda Worship Studio (GATE 6)
 # All libraries are free/open-source, executed locally, and require zero external commercial services.
 # Install ONLY explicitly (never at runtime):
 #   python -m venv workers/audio_worker/.venv
 #   workers/audio_worker/.venv/Scripts/python.exe -m pip install -r workers/audio_worker/requirements.txt
-# See docs/audio/AUDIO_ARCHITECTURE_AND_OPERATIONS.md for the license/CPU/memory analysis.
 
-# Numerical arrays for decoded-PCM verification and upcoming DSP stages (BSD-3-Clause)
+# Numerical & Scientific Signal Processing (BSD-3-Clause)
 numpy>=2.1.0,<3.0.0
+scipy>=1.15.0,<2.0.0
+soundfile>=0.13.0,<1.0.0
+
+# Music Information Retrieval — CQT, Beat Tracking, Onset, Segmentation (ISC)
+librosa>=1.0.0,<2.0.0
+
+# Polyphonic Audio-to-MIDI Neural Inference via Apache-2.0 Basic Pitch ONNX (MIT)
+onnxruntime>=1.24.0,<2.0.0
+
+# Local Multi-Instrument Source Separation — Demucs htdemucs / htdemucs_6s (MIT / BSD)
+torch>=2.4.0,<3.0.0
+torchaudio>=2.4.0,<3.0.0
+demucs>=4.1.0,<5.0.0
+
+# Standard MIDI Construction & Verification (MIT)
+mido>=1.3.2,<2.0.0
+
+# Optional Local Vocal Singing / Speech Lyrics Transcription (MIT)
+faster-whisper>=1.2.0,<2.0.0
 
 # Versioned IPC request schema validation (MIT)
 pydantic>=2.10.0,<3.0.0
 
 # Ships a pre-built FFmpeg executable INSIDE the pip wheel (no runtime download).
-# Wrapper: BSD-2-Clause. The bundled FFmpeg build is GPLv3 (--enable-gpl --enable-version3, gyan.dev "essentials"),
-# invoked strictly as a separate local process (never linked). Do not redistribute the venv without GPLv3 compliance.
+# Wrapper: BSD-2-Clause. Bundled FFmpeg binary is GPLv3 invoked strictly out-of-process.
 imageio-ffmpeg>=0.6.0,<1.0.0
 
 # Offline test runner (MIT)

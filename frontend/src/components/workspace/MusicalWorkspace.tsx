@@ -428,7 +428,9 @@ export const MusicalWorkspace: React.FC<MusicalWorkspaceProps> = ({
   const activeReadingFormat: FrontendReadingFormat =
     state.primaryRepresentation === 'TABLATURE'
       ? 'TAB'
-      : state.primaryRepresentation === 'STANDARD_NOTATION' || state.primaryRepresentation === 'GRAND_STAFF'
+      : state.primaryRepresentation === 'STANDARD_NOTATION' ||
+          state.primaryRepresentation === 'GRAND_STAFF' ||
+          state.primaryRepresentation === 'PERCUSSION_NOTATION'
         ? 'SCORE'
         : state.primaryRepresentation === 'CHORDS'
           ? 'CHORD_SHEET'
@@ -733,7 +735,15 @@ export const MusicalWorkspace: React.FC<MusicalWorkspaceProps> = ({
           diagnostics={diagnostics}
           onClose={() => setShowConversionCenter(false)}
           onOpenInMusicStand={(payload, meta) => {
-            importSong(payload, { format: 'CHORD_PRO', sourceName: meta?.title });
+            const metaFormat =
+              typeof payload.metadata?.sourceFormat === 'string'
+                ? (payload.metadata.sourceFormat as string)
+                : undefined;
+            const resolvedFormat =
+              (meta as { format?: string } | undefined)?.format ??
+              metaFormat ??
+              (payload.getAllNotes().length > 0 ? 'MUSIC_XML' : 'CHORD_PRO');
+            importSong(payload, { format: resolvedFormat, sourceName: meta?.title });
             setShowConversionCenter(false);
           }}
           onOpenPersistedSongInStand={handleOpenPersistedSongInStand}

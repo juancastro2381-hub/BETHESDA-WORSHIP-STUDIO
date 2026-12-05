@@ -15,7 +15,8 @@ export type IngestionSourceType =
   | 'IMAGE_SCORE'
   | 'AUDIO'
   | 'VIDEO_URL'
-  | 'TABLATURE';
+  | 'TABLATURE'
+  | 'TXT_LYRICS';
 
 export type IngestionStatus =
   | 'IMPORTED'

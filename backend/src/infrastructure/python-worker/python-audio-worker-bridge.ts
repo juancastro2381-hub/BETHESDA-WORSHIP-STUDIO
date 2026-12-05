@@ -28,8 +28,12 @@ const WORKER_ENV_ALLOWLIST = [
   'PATH',
   'SYSTEMROOT',
   'WINDIR',
+  'SYSTEMDRIVE',
+  'OS',
   'COMSPEC',
   'PATHEXT',
+  'PROCESSOR_ARCHITECTURE',
+  'NUMBER_OF_PROCESSORS',
   'TEMP',
   'TMP',
   'TMPDIR',
@@ -70,6 +74,11 @@ export function buildSanitizedWorkerEnv(
 
   sanitized.PYTHONIOENCODING = 'utf-8';
   sanitized.PYTHONUTF8 = '1';
+  // Límites deterministas de OpenMP / PyTorch Hub local para evitar bloqueos en Windows bajo subprocesos aislados
+  sanitized.OMP_NUM_THREADS = '4';
+  sanitized.MKL_NUM_THREADS = '4';
+  sanitized.KMP_DUPLICATE_LIB_OK = 'TRUE';
+  sanitized.TORCH_HOME = path.resolve(resolveRepoRoot(__dirname), 'workers/audio_worker/cache/torch');
   return sanitized;
 }
 
@@ -189,6 +198,94 @@ export interface PythonWorkerTargetEvaluation {
   readonly reason: string;
 }
 
+export interface PythonWorkerTrackNote {
+  readonly trackId: string;
+  readonly measureNumber: number;
+  readonly startTick: number;
+  readonly durationTicks: number;
+  readonly duration: string;
+  readonly midiPitch: number;
+  readonly step: string;
+  readonly alter?: number;
+  readonly octave: number;
+  readonly noteName: string;
+  readonly velocity?: number;
+  readonly confidence: number;
+  readonly isRest?: boolean;
+  readonly isPercussion?: boolean;
+  readonly channel?: number;
+}
+
+export interface PythonWorkerTrackResult {
+  readonly trackId: string;
+  readonly stemName: string;
+  readonly displayName: string;
+  readonly family: 'VOCALS' | 'GUITAR' | 'BASS' | 'KEYS' | 'DRUMS' | 'OTHER';
+  readonly midiChannel: number;
+  readonly isPercussion: boolean;
+  readonly confidence: number;
+  readonly status: AudioEpistemicStatus;
+  readonly notesCount: number;
+  readonly notes: PythonWorkerTrackNote[];
+}
+
+export interface PythonWorkerQualityReport {
+  readonly pipelineVersion: string;
+  readonly durationAnalyzedSec: number;
+  readonly truncatedByDurationCap: boolean;
+  readonly clippingSampleCount: number;
+  readonly silenceRatio: number;
+  readonly separationPerformed: boolean;
+  readonly separationModel: string;
+  readonly stemsDetected: string[];
+  readonly overallConfidence: number;
+  readonly subConfidences: {
+    readonly bpm: number;
+    readonly key: number;
+    readonly meter: number;
+    readonly harmony: number;
+    readonly melodyAndNotes: number;
+    readonly lyricsAsr: number;
+  };
+  readonly perInstrumentMetrics: Array<{
+    readonly trackId: string;
+    readonly displayName: string;
+    readonly family: string;
+    readonly notesCount: number;
+    readonly confidence: number;
+    readonly status: AudioEpistemicStatus;
+    readonly isPercussion: boolean;
+  }>;
+  readonly missingOrAmbiguous: string[];
+  readonly lowConfidenceMeasures: number[];
+  readonly warnings: string[];
+}
+
+export interface PythonWorkerAsrLyricsResult {
+  readonly executed: boolean;
+  readonly available: boolean;
+  readonly language: string | null;
+  readonly text: string;
+  readonly phrases: Array<{
+    readonly startSec: number;
+    readonly endSec: number;
+    readonly text: string;
+    readonly confidence: number;
+  }>;
+  readonly averageConfidence: number;
+  readonly status: AudioEpistemicStatus;
+  readonly reason: string;
+  readonly source?: 'AI_ASR_DRAFT';
+  readonly requiresHumanReview?: boolean;
+}
+
+export interface AnalyzeAudioOptions extends Omit<InspectAudioOptions, 'derivativeWavPath'> {
+  readonly separationMode?: 'auto' | 'full' | 'disabled' | undefined;
+  readonly enableStemSeparation?: boolean | undefined;
+  readonly enableLyricsAsr?: boolean | undefined;
+  readonly languageHint?: string | undefined;
+}
+
 export interface PythonWorkerAnalysisResult {
   readonly contractVersion: string;
   readonly workerVersion: string;
@@ -237,6 +334,12 @@ export interface PythonWorkerAnalysisResult {
   readonly stages: PythonWorkerStageTelemetry[];
   readonly warnings: string[];
   readonly pythonVersion: string;
+  readonly tracks?: PythonWorkerTrackResult[] | undefined;
+  readonly qualityReport?: PythonWorkerQualityReport | undefined;
+  readonly asrLyrics?: PythonWorkerAsrLyricsResult | null | undefined;
+  readonly clippingSampleCount?: number | undefined;
+  readonly silenceRatio?: number | undefined;
+  readonly separationModel?: string | undefined;
 }
 
 export class PythonWorkerError extends Error {
@@ -405,7 +508,7 @@ export class PythonAudioWorkerBridge {
     jobId: string,
     sourcePath: string,
     expectedSha256: string,
-    options: Omit<InspectAudioOptions, 'derivativeWavPath'> = {}
+    options: AnalyzeAudioOptions = {}
   ): Promise<PythonWorkerAnalysisResult> {
     if (!sourcePath || typeof sourcePath !== 'string' || sourcePath.includes('\0')) {
       throw new ValidationError('Ruta de audio fuente inválida (vacía o contiene byte nulo).');
@@ -429,14 +532,18 @@ export class PythonAudioWorkerBridge {
 
     const resolvedSource = path.resolve(sourcePath);
     const pythonExe = this.resolvePythonExecutable();
-    const timeoutMs = options.timeoutMs ?? 90000;
+    const timeoutMs = options.timeoutMs ?? 360000;
 
-    const requestPayload = {
+    const requestPayload: Record<string, unknown> = {
       contractVersion: '1.0',
       jobId,
       command: 'ANALYZE_AUDIO',
       sourcePath: resolvedSource,
       expectedSha256,
+      ...(options.separationMode !== undefined ? { separationMode: options.separationMode } : {}),
+      ...(options.enableStemSeparation !== undefined ? { enableStemSeparation: options.enableStemSeparation } : {}),
+      ...(options.enableLyricsAsr !== undefined ? { enableLyricsAsr: options.enableLyricsAsr } : {}),
+      ...(options.languageHint !== undefined ? { languageHint: options.languageHint } : {}),
     };
 
     const data = await this.executeSubprocess(

@@ -42,9 +42,11 @@ export class ChordProImporter implements MusicImporter {
         return true;
       }
     }
-    // Heurística de contenido: directivas {title}, {t}, {c}, o acordes entre corchetes [C], [G]
-    const hasDirectives = /\{(title|t|subtitle|st|c|comment|key|tempo|capo|soc|sov|sob):/i.test(source);
-    const hasBracketChords = /\[[A-G][b#]?[^\]]*\]/.test(source);
+    // Heurística de contenido: directivas {title}, {t}, {c}, o acordes reales entre corchetes [C], [G], [Am7], [D/F#]
+    // No clasificar cabeceras de sección como [Coro] o [Final] dentro de un .txt como ChordPro.
+    const hasDirectives = /\{(title|t|subtitle|st|c|comment|key|tempo|capo|soc|sov|sob|start_of_chorus|start_of_verse):/i.test(source);
+    const hasBracketChords =
+      /\[[A-G][b#]?(?:maj|min|m|dim|aug|sus|add|7|9|11|13|6|5|4|2)*(?:\/[A-G][b#]?)?\]/.test(source);
     return hasDirectives || hasBracketChords;
   }
 

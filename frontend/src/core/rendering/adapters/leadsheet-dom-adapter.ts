@@ -52,6 +52,7 @@ export interface LeadSheetData {
   totalMelodyNotes: number;
   includeChords: boolean;
   sections: LeadSheetSectionData[];
+  unalignedLyrics?: string | undefined;
 }
 
 export class LeadSheetDomAdapter extends BaseMusicRenderer<LeadSheetData> {
@@ -232,6 +233,7 @@ export class LeadSheetDomAdapter extends BaseMusicRenderer<LeadSheetData> {
       totalMelodyNotes,
       includeChords,
       sections: sectionsData,
+      ...(view.unalignedLyrics ? { unalignedLyrics: view.unalignedLyrics } : {}),
     };
 
     // Renderizado en DOM real si se provee un contenedor de navegador válido
@@ -289,6 +291,7 @@ export class LeadSheetDomAdapter extends BaseMusicRenderer<LeadSheetData> {
     // 2. Secciones y compases
     const content = document.createElement('div');
     content.className = 'bethesda-leadsheet-content';
+    let totalLyricParagraphsRendered = 0;
 
     for (const sec of data.sections) {
       const secEl = document.createElement('section');
@@ -321,6 +324,7 @@ export class LeadSheetDomAdapter extends BaseMusicRenderer<LeadSheetData> {
           lineEl.className = 'bethesda-lyrics-only-line';
           lineEl.textContent = lineText.trim();
           lyricsContainer.appendChild(lineEl);
+          totalLyricParagraphsRendered += 1;
         }
 
         if (hasAnyLyricInSec) {
@@ -383,6 +387,24 @@ export class LeadSheetDomAdapter extends BaseMusicRenderer<LeadSheetData> {
 
       secEl.appendChild(grid);
       content.appendChild(secEl);
+    }
+
+    // Respaldo para canciones con letra no alineada a compás (p. ej. .txt o letras sin sincronía)
+    if (!data.includeChords && totalLyricParagraphsRendered === 0 && data.unalignedLyrics?.trim()) {
+      const fallbackSection = document.createElement('section');
+      fallbackSection.className = 'bethesda-leadsheet-section';
+      const lyricsContainer = document.createElement('div');
+      lyricsContainer.className = 'bethesda-lyrics-only-lines';
+      for (const rawLine of data.unalignedLyrics.split(/\r?\n/)) {
+        const lineText = rawLine.trim();
+        if (!lineText) continue;
+        const p = document.createElement('p');
+        p.className = 'bethesda-lyrics-only-line';
+        p.textContent = lineText;
+        lyricsContainer.appendChild(p);
+      }
+      fallbackSection.appendChild(lyricsContainer);
+      content.appendChild(fallbackSection);
     }
 
     wrapper.appendChild(content);

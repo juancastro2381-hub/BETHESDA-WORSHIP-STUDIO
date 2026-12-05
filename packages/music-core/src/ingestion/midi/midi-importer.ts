@@ -26,7 +26,7 @@ import { KeySignature } from '../../music-theory/key-signature.ts';
 import { MusicalKey, type KeyMode } from '../../music-theory/musical-key.ts';
 import { NoteName, type BaseNoteLetter } from '../../music-theory/note-name.ts';
 import { Pitch } from '../../music-theory/pitch.ts';
-import { IngestionResult } from '../importer-contract.ts';
+import { IngestionResult, type MusicImporter } from '../importer-contract.ts';
 import { ProvenanceManager } from '../provenance.ts';
 import {
   type Diagnostic,
@@ -300,9 +300,13 @@ interface TrackLaneNote {
   readonly chordId?: string | undefined;
 }
 
-export class MidiImporter {
+export class MidiImporter implements MusicImporter {
   public static readonly IMPORTER_NAME = 'Bethesda Pure-TS SMF MIDI Importer';
   public static readonly IMPORTER_VERSION = '2.0.0';
+
+  public readonly format = 'MIDI' as const;
+  public readonly name = MidiImporter.IMPORTER_NAME;
+  public readonly version = MidiImporter.IMPORTER_VERSION;
 
   public static isMidiFile(bytes: Uint8Array): boolean {
     if (!bytes || bytes.length < 14) return false;
@@ -312,6 +316,24 @@ export class MidiImporter {
       bytes[2] === 0x68 &&
       bytes[3] === 0x64
     );
+  }
+
+  public canHandle(source: string | Uint8Array, filename?: string): boolean {
+    if (source instanceof Uint8Array) {
+      return MidiImporter.isMidiFile(source);
+    }
+    if (filename) {
+      const lower = filename.toLowerCase().trim();
+      if (lower.endsWith('.mid') || lower.endsWith('.midi')) {
+        return true;
+      }
+    }
+    if (typeof source === 'string') {
+      if (source.startsWith('MThd') || source.startsWith('data:audio/midi;base64,') || source.startsWith('data:audio/mid;base64,')) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -1317,7 +1339,59 @@ export class MidiImporter {
     });
   }
 
-  public import(bytes: Uint8Array, options?: MidiImportOptions): IngestionResult {
+  private static decodeBase64Pure(b64: string): Uint8Array {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    const cleaned = b64.replace(/[\r\n\s=]/g, '');
+    const out = new Uint8Array(Math.floor((cleaned.length * 3) / 4));
+    let outIdx = 0;
+    for (let i = 0; i < cleaned.length; i += 4) {
+      const c1 = alphabet.indexOf(cleaned[i] ?? 'A');
+      const c2 = alphabet.indexOf(cleaned[i + 1] ?? 'A');
+      const c3 = i + 2 < cleaned.length ? alphabet.indexOf(cleaned[i + 2]!) : -1;
+      const c4 = i + 3 < cleaned.length ? alphabet.indexOf(cleaned[i + 3]!) : -1;
+      if (c1 < 0 || c2 < 0) break;
+      const triple = (c1 << 18) | (c2 << 12) | ((c3 >= 0 ? c3 : 0) << 6) | (c4 >= 0 ? c4 : 0);
+      out[outIdx++] = (triple >> 16) & 0xff;
+      if (c3 >= 0) out[outIdx++] = (triple >> 8) & 0xff;
+      if (c4 >= 0) out[outIdx++] = triple & 0xff;
+    }
+    return out.subarray(0, outIdx);
+  }
+
+  public import(source: Uint8Array | string, options?: MidiImportOptions): IngestionResult {
+    if (source instanceof Uint8Array) {
+      return MidiImporter.importBytes(source, options);
+    }
+
+    if (source.startsWith('data:audio/midi;base64,') || source.startsWith('data:audio/mid;base64,')) {
+      const b64 = source.slice(source.indexOf(',') + 1);
+      return MidiImporter.importBytes(MidiImporter.decodeBase64Pure(b64), options);
+    }
+
+    if (source.includes('\uFFFD')) {
+      return new IngestionResult({
+        status: 'FAILED',
+        provenance: ProvenanceManager.create({
+          sourceFormat: 'MIDI',
+          sourceName: options?.sourceName,
+          importer: MidiImporter.IMPORTER_NAME,
+          importerVersion: MidiImporter.IMPORTER_VERSION,
+        }),
+        diagnostics: [
+          {
+            code: 'MIDI_BINARY_CORRUPTED',
+            severity: 'ERROR',
+            message:
+              'El archivo MIDI binario fue decodificado como texto UTF-8 antes de la ingesta. Use importBinarySource / Uint8Array sin decodificación textual.',
+          },
+        ],
+      });
+    }
+
+    const bytes = new Uint8Array(source.length);
+    for (let i = 0; i < source.length; i++) {
+      bytes[i] = source.charCodeAt(i) & 0xff;
+    }
     return MidiImporter.importBytes(bytes, options);
   }
 }

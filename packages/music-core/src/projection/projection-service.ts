@@ -109,6 +109,37 @@ export class ProjectionService {
       requestedReps
     );
 
+    // Determinar filtro de voces por pista instrumental cuando la canción tiene múltiples pistas reales (GATE 6)
+    let allowedVoiceIds: Set<number> | null = null;
+    if (canonicalMusic.instrumentTracks.length > 1) {
+      const profileIdLower = instrumentProfile.id.toLowerCase();
+      const matchingTracks = canonicalMusic.instrumentTracks.filter((track) => {
+        if (instrumentProfile.isPercussion) {
+          return track.isPercussion || track.family === 'DRUMS' || track.channel === 9;
+        }
+        if (track.isPercussion || track.channel === 9) {
+          return false;
+        }
+        if (track.id.toLowerCase() === profileIdLower) return true;
+        if (track.family === instrumentProfile.family) return true;
+        if (instrumentProfile.family === 'VOCALS' && track.family === 'VOCALS') return true;
+        return false;
+      });
+      const matchingVoiceIds = matchingTracks.flatMap((t) => [...t.voiceIds]);
+      if (matchingVoiceIds.length > 0) {
+        allowedVoiceIds = new Set(matchingVoiceIds);
+      } else {
+        // Si no hay pista explícita para ese instrumento en un arreglo multi-pista,
+        // al menos excluir voces de percusión al proyectar instrumentos melódicos/armónicos
+        const nonPercVoiceIds = canonicalMusic.instrumentTracks
+          .filter((t) => !t.isPercussion && t.family !== 'DRUMS' && t.channel !== 9)
+          .flatMap((t) => [...t.voiceIds]);
+        if (nonPercVoiceIds.length > 0 && !instrumentProfile.isPercussion) {
+          allowedVoiceIds = new Set(nonPercVoiceIds);
+        }
+      }
+    }
+
     // 3. Proyectar compases
     const derivedMeasures: DerivedMeasure[] = [];
     const isTabRequested = requestedReps.includes('TABLATURE');
@@ -120,9 +151,11 @@ export class ProjectionService {
         ? KeySignatureReference.fromMusicalKey(writtenKey)
         : concertKeySig;
 
-      // Proyectar notas
+      // Proyectar notas filtrando por pista instrumental cuando corresponde
       const derivedNotes: DerivedNote[] = [];
-      const allMeasureNotes = measure.getAllNotes();
+      const allMeasureNotes = allowedVoiceIds
+        ? measure.voices.filter((v) => allowedVoiceIds.has(v.id)).flatMap((v) => v.getNotes())
+        : measure.getAllNotes();
 
       for (const note of allMeasureNotes) {
         let writtenPitch = note.pitch;
@@ -310,6 +343,13 @@ export class ProjectionService {
       );
     }
 
+    const rawUnaligned = (canonicalMusic.metadata as Record<string, unknown> | undefined)?.['unalignedLyrics'];
+    const normalizedUnalignedLyrics =
+      typeof rawUnaligned === 'string'
+        ? rawUnaligned
+        : Array.isArray(rawUnaligned)
+          ? rawUnaligned.filter((line): line is string => typeof line === 'string').join('\n')
+          : '';
     const view = new DerivedMusicalView({
       songTitle: canonicalMusic.title,
       instrumentProfile,
@@ -321,6 +361,9 @@ export class ProjectionService {
       measures: derivedMeasures,
       timeline: canonicalMusic.timeline,
       sections: canonicalMusic.sections,
+      ...(normalizedUnalignedLyrics.trim().length > 0
+        ? { unalignedLyrics: normalizedUnalignedLyrics }
+        : {}),
     });
 
     return {

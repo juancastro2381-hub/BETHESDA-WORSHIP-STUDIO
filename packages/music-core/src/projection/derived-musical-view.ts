@@ -207,6 +207,7 @@ export interface DerivedMusicalViewInit {
   measures: DerivedMeasure[];
   timeline: Timeline;
   sections?: readonly Section[] | undefined;
+  unalignedLyrics?: string | undefined;
 }
 
 export class DerivedMusicalView {
@@ -220,6 +221,7 @@ export class DerivedMusicalView {
   public readonly measures: readonly DerivedMeasure[];
   public readonly timeline: Timeline;
   public readonly sections: readonly Section[];
+  public readonly unalignedLyrics?: string | undefined;
 
   public constructor(init: DerivedMusicalViewInit) {
     this.songTitle = init.songTitle;
@@ -232,6 +234,7 @@ export class DerivedMusicalView {
     this.measures = Object.freeze([...init.measures]);
     this.timeline = init.timeline;
     this.sections = Object.freeze([...(init.sections ?? [])]);
+    this.unalignedLyrics = init.unalignedLyrics;
   }
 
   public getAllNotes(): DerivedNote[] {

@@ -155,6 +155,13 @@
       "when": 1794476003000,
       "tag": "0021_hardening_constraints_and_immutability",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1794500000000,
+      "tag": "0022_gate6_audio_pipeline_and_draft_links",
+      "breakpoints": true
     }
   ]
 }

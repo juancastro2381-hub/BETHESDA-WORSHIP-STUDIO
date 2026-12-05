@@ -96,6 +96,18 @@ const CommitInputSchema = z.object({
   artist: z.string().max(255).optional(),
 });
 
+const JobIdParamSchema = z.object({
+  jobId: z.string().uuid('Identificador de trabajo inválido (UUID requerido).'),
+});
+
+function parseJobIdParam(params: unknown): string {
+  const parsed = JobIdParamSchema.safeParse(params);
+  if (!parsed.success) {
+    throw new ValidationError(parsed.error.issues.map((e) => e.message).join('; '));
+  }
+  return parsed.data.jobId;
+}
+
 function extractAuthenticatedUser(request: any): AuthenticatedUser {
   if (!request.user || (!request.user.sub && !request.user.id)) {
     throw new UnauthorizedError('Autenticación requerida para acceder a este recurso.');
@@ -221,7 +233,7 @@ export const conversionRoutes: FastifyPluginAsync = async (fastify) => {
     async (request, reply) => {
       const user = extractAuthenticatedUser(request);
 
-      const { jobId } = request.params as { jobId: string };
+      const jobId = parseJobIdParam(request.params);
       const job = await conversionService.getJob(jobId, user);
       return reply.status(200).send({
         data: job,
@@ -238,7 +250,7 @@ export const conversionRoutes: FastifyPluginAsync = async (fastify) => {
     async (request, reply) => {
       const user = extractAuthenticatedUser(request);
 
-      const { jobId } = request.params as { jobId: string };
+      const jobId = parseJobIdParam(request.params);
       const retriedJob = await conversionService.retryJob(jobId, user);
       return reply.status(200).send({
         data: retriedJob,
@@ -255,7 +267,7 @@ export const conversionRoutes: FastifyPluginAsync = async (fastify) => {
     async (request, reply) => {
       const user = extractAuthenticatedUser(request);
 
-      const { jobId } = request.params as { jobId: string };
+      const jobId = parseJobIdParam(request.params);
       const cancelledJob = await conversionService.cancelJob(jobId, user);
       return reply.status(200).send({
         data: cancelledJob,
@@ -272,7 +284,7 @@ export const conversionRoutes: FastifyPluginAsync = async (fastify) => {
     async (request, reply) => {
       const user = extractAuthenticatedUser(request);
 
-      const { jobId } = request.params as { jobId: string };
+      const jobId = parseJobIdParam(request.params);
       const job = await conversionService.getJob(jobId, user);
 
       // Verificación de política de ciclo de vida (Fase 2B.1 / CR-04)
@@ -335,6 +347,59 @@ export const conversionRoutes: FastifyPluginAsync = async (fastify) => {
     }
   );
 
+  // 8b. GET /api/v1/conversion/jobs/:jobId/payload (Recupera modelo canónico y contenido desde CAS o inline para Atril Digital)
+  fastify.get(
+    '/jobs/:jobId/payload',
+    { preHandler: [authGuard.requirePermission('songs:read', true)] },
+    async (request, reply) => {
+      const user = extractAuthenticatedUser(request);
+      const jobId = parseJobIdParam(request.params);
+      const job = await conversionService.getJob(jobId, user);
+      const details = (job.errorDetails as Record<string, any>) || {};
+
+      let canonicalPayload: unknown = details.canonicalPayload ?? null;
+      if (!canonicalPayload && typeof details.canonicalStorageKey === 'string') {
+        try {
+          const canonBuf = await outputStorage.getBuffer(details.canonicalStorageKey);
+          canonicalPayload = JSON.parse(canonBuf.toString('utf-8'));
+        } catch (err) {
+          if (!(err instanceof StorageNotFoundError)) {
+            throw err;
+          }
+        }
+      }
+
+      let data: string | null = typeof details.data === 'string' ? details.data : null;
+      const isBinary = Boolean(details.isBinary);
+      if (data === null && job.outputStorageKey && !job.prunedAt) {
+        try {
+          const outBuf = await outputStorage.getBuffer(job.outputStorageKey);
+          data = isBinary ? outBuf.toString('base64') : outBuf.toString('utf-8');
+        } catch (err) {
+          if (!(err instanceof StorageNotFoundError)) {
+            throw err;
+          }
+        }
+      }
+
+      return reply.status(200).send({
+        data: {
+          jobId: job.id,
+          status: job.status,
+          targetFormat: details.targetFormat ?? null,
+          filename: job.outputRef ?? 'conversion_output',
+          mimeType: details.mimeType ?? 'text/plain',
+          isBinary,
+          canonicalPayload,
+          data,
+          diagnostics: details.diagnostics ?? [],
+        },
+        error: null,
+        meta: { timestamp: new Date().toISOString() },
+      });
+    }
+  );
+
   // 9. POST /api/v1/conversion/jobs/:jobId/commit (Requiere songs:create verificado contra BD)
   fastify.post(
     '/jobs/:jobId/commit',
@@ -342,7 +407,7 @@ export const conversionRoutes: FastifyPluginAsync = async (fastify) => {
     async (request, reply) => {
       const user = extractAuthenticatedUser(request);
 
-      const { jobId } = request.params as { jobId: string };
+      const jobId = parseJobIdParam(request.params);
       const parsed = CommitInputSchema.safeParse(request.body ?? {});
       const overrides = parsed.success ? parsed.data : undefined;
 

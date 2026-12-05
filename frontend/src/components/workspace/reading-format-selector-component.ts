@@ -126,7 +126,9 @@ function formatPreferredRepLabel(rep: ViewRepresentation | string): string {
 }
 
 function mapPreferenceRepToFormatId(rep: string): ReadingFormatId | null {
-  if (rep === 'STANDARD_NOTATION' || rep === 'GRAND_STAFF') return 'STAFF_NOTATION';
+  if (rep === 'STANDARD_NOTATION' || rep === 'GRAND_STAFF' || rep === 'PERCUSSION_NOTATION') {
+    return 'STAFF_NOTATION';
+  }
   if (rep === 'CHORDS') return 'CHORD_CHART';
   if (rep === 'LYRICS') return 'LYRICS_ONLY';
   if (rep === 'TABLATURE') return 'TABLATURE';
@@ -157,9 +159,12 @@ export function computeFormatDefinitions(
   const totalChords = song.measures.reduce((acc, m) => acc + m.chords.length, 0);
   const totalLyrics = song.measures.reduce((acc, m) => acc + m.lyrics.length, 0);
   const meta = (song.metadata ?? {}) as Record<string, unknown>;
-  const unalignedLyrics = Array.isArray(meta['unalignedLyrics']) ? meta['unalignedLyrics'] : [];
+  const rawUnaligned = meta['unalignedLyrics'];
+  const hasUnalignedContent = Array.isArray(rawUnaligned)
+    ? rawUnaligned.length > 0
+    : typeof rawUnaligned === 'string' && rawUnaligned.trim().length > 0;
   const hasUnalignedLyrics =
-    unalignedLyrics.length > 0 || meta['lyricAlignmentStatus'] === 'UNALIGNED';
+    hasUnalignedContent || meta['lyricAlignmentStatus'] === 'UNALIGNED';
 
   const hasNotes = totalNotes > 0;
   const hasChords = totalChords > 0;
@@ -168,7 +173,12 @@ export function computeFormatDefinitions(
 
   // 1. Partitura / Pentagrama
   const isGrandStaff = instrumentProfile.isRepresentationSupported('GRAND_STAFF');
-  const staffRep: ViewRepresentation = isGrandStaff ? 'GRAND_STAFF' : 'STANDARD_NOTATION';
+  const isPercussion = instrumentProfile.isRepresentationSupported('PERCUSSION_NOTATION') || instrumentProfile.isPercussion;
+  const staffRep: ViewRepresentation = isPercussion
+    ? 'PERCUSSION_NOTATION'
+    : isGrandStaff
+      ? 'GRAND_STAFF'
+      : 'STANDARD_NOTATION';
   const staffSupportedByInstrument = instrumentProfile.isRepresentationSupported(staffRep);
   const staffEval = options?.serverCapabilities?.STAFF_NOTATION ?? localEvaluations.STAFF_NOTATION;
   const staffAvailable = options?.serverCapabilities?.STAFF_NOTATION
@@ -365,7 +375,11 @@ export const ReadingFormatSelector: React.FC<ReadingFormatSelectorProps> = ({
 
   // Detección de cuál formato coincide con la selección actual
   const currentFormatId: ReadingFormatId | 'CUSTOM' = (() => {
-    if (primaryRepresentation === 'STANDARD_NOTATION' || primaryRepresentation === 'GRAND_STAFF') {
+    if (
+      primaryRepresentation === 'STANDARD_NOTATION' ||
+      primaryRepresentation === 'GRAND_STAFF' ||
+      primaryRepresentation === 'PERCUSSION_NOTATION'
+    ) {
       return 'STAFF_NOTATION';
     }
     if (primaryRepresentation === 'CHORDS') {

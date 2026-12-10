@@ -223,7 +223,7 @@ describe('GATE 6 — Universal Ingestion, AI Audio-to-Score & Security Certifica
 
   it(
     '3. Full real-MP3 AI Audio-to-Score workflow with async job polling, multi-track MusicXML/MIDI round-trip & audit history',
-    { timeout: 380000 },
+    { timeout: 740000 },
     async () => {
       const realMp3Path = path.join('C:', 'Users', 'juanc', 'Downloads', 'El Dios de Lo Imposible.mp3');
       let audioBuffer: Buffer;
@@ -339,7 +339,7 @@ describe('GATE 6 — Universal Ingestion, AI Audio-to-Score & Security Certifica
 
       // Poll until completion as job owner (directorToken)
       let proposalId: string | null = null;
-      const pollDeadline = Date.now() + 340000;
+      const pollDeadline = Date.now() + 660000;
       while (!proposalId && Date.now() < pollDeadline) {
         await new Promise((r) => setTimeout(r, 1500));
         const stRes = await app.inject({

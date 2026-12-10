@@ -1452,6 +1452,117 @@ export class BethesdaApiClient {
   }
 
   /**
+   * Consulta el listado de trabajos de conversión de audio del usuario / iglesia.
+   */
+  public async listAudioJobs(): Promise<AudioJobStatusDTO[]> {
+    const res = await this.fetchWithAuth('/audio/jobs', { method: 'GET' });
+    if (!res.ok) {
+      throw await ApiError.fromResponse(res);
+    }
+    const json = await res.json();
+    return json.data;
+  }
+
+  /**
+   * Flujo automático de un solo paso para músicos: sube el archivo mediante multipart/form-data
+   * (sin inflar Base64), preserva el audio SHA-256 y arranca la conversión en segundo plano.
+   */
+  public async autoConvertAudioFile(
+    file: File,
+    options?: {
+      title?: string;
+      songId?: string;
+      enableLyricsAsr?: boolean;
+      languageHint?: string;
+      forceReprocess?: boolean;
+    }
+  ): Promise<AutoConvertAudioResultDTO> {
+    const form = new FormData();
+    const baseTitle = options?.title?.trim() || file.name.replace(/\.[^/.]+$/, '') || 'Nueva canción';
+    const cleanMime =
+      file.type && file.type !== 'application/octet-stream'
+        ? file.type
+        : file.name.toLowerCase().endsWith('.wav')
+          ? 'audio/wav'
+          : file.name.toLowerCase().endsWith('.flac')
+            ? 'audio/flac'
+            : file.name.toLowerCase().endsWith('.ogg')
+              ? 'audio/ogg'
+              : file.name.toLowerCase().endsWith('.m4a')
+                ? 'audio/mp4'
+                : 'audio/mpeg';
+
+    form.append('title', baseTitle);
+    form.append('filename', file.name);
+    form.append('mimeType', cleanMime);
+    form.append('file', file, file.name);
+
+    const query = new URLSearchParams();
+    if (options?.songId) query.set('songId', options.songId);
+    if (options?.enableLyricsAsr) query.set('enableLyricsAsr', 'true');
+    if (options?.languageHint) query.set('languageHint', options.languageHint);
+    if (options?.forceReprocess) query.set('forceReprocess', 'true');
+    const qs = query.toString() ? `?${query.toString()}` : '';
+
+    const res = await this.fetchWithAuth(`/audio/auto-convert${qs}`, {
+      method: 'POST',
+      body: form,
+    });
+    if (!res.ok) {
+      throw await ApiError.fromResponse(res);
+    }
+    const json = await res.json();
+    return json.data;
+  }
+
+  public async retryAudioJob(jobId: string): Promise<AudioJobStatusDTO> {
+    const res = await this.fetchWithAuth(`/audio/jobs/${encodeURIComponent(jobId)}/retry`, {
+      method: 'POST',
+    });
+    if (!res.ok) {
+      throw await ApiError.fromResponse(res);
+    }
+    const json = await res.json();
+    return json.data;
+  }
+
+  public async cancelAudioJob(jobId: string): Promise<AudioJobStatusDTO> {
+    const res = await this.fetchWithAuth(`/audio/jobs/${encodeURIComponent(jobId)}/cancel`, {
+      method: 'POST',
+    });
+    if (!res.ok) {
+      throw await ApiError.fromResponse(res);
+    }
+    const json = await res.json();
+    return json.data;
+  }
+
+  public async getMusicLibrary(params?: {
+    search?: string;
+    status?: string;
+  }): Promise<MusicLibraryItemDTO[]> {
+    const query = new URLSearchParams();
+    if (params?.search?.trim()) query.set('search', params.search.trim());
+    if (params?.status && params.status !== 'ALL') query.set('status', params.status);
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    const res = await this.fetchWithAuth(`/audio/library${qs}`, { method: 'GET' });
+    if (!res.ok) {
+      throw await ApiError.fromResponse(res);
+    }
+    const json = await res.json();
+    return json.data;
+  }
+
+  public async getAudioWorkerHealth(): Promise<AudioWorkerHealthDTO> {
+    const res = await this.fetchWithAuth('/audio/worker/health', { method: 'GET' });
+    if (!res.ok) {
+      throw await ApiError.fromResponse(res);
+    }
+    const json = await res.json();
+    return json.data;
+  }
+
+  /**
    * Consulta el estado en curso de un trabajo asíncrono de análisis/transcripción de audio.
    */
   public async getAudioJobStatus(jobId: string): Promise<AudioJobStatusDTO> {
@@ -1522,6 +1633,16 @@ export class BethesdaApiClient {
       proposedChordPro?: string;
       verifiedLyrics?: string;
       selectedInstrument?: 'GUITAR' | 'BASS' | 'PIANO' | 'VOCAL';
+      sections?: ReadonlyArray<{
+        label: string;
+        type: string;
+        startMeasure: number;
+        measureCount: number;
+      }>;
+      measureChords?: ReadonlyArray<{
+        measureNumber: number;
+        chords: readonly string[];
+      }>;
       reason?: string;
     }
   ): Promise<AudioDraftProposalDTO> {
@@ -1917,17 +2038,64 @@ export interface AudioAnalysisSummaryDTO {
   readonly separationModel?: string;
 }
 
+export type FriendlyAudioStageCodeDTO =
+  | 'RECEIVING'
+  | 'ANALYZING'
+  | 'IDENTIFYING'
+  | 'PREPARING_FORMATS'
+  | 'ORGANIZING_STAND'
+  | 'READY'
+  | 'FAILED'
+  | 'CANCELLED';
+
 export interface AudioJobStatusDTO {
   readonly jobId: string;
   readonly status: string;
   readonly progress: number;
   readonly workflowState: AudioConversionWorkflowStateDTO;
+  readonly friendlyStageCode?: FriendlyAudioStageCodeDTO;
+  readonly friendlyStageLabel?: string;
+  readonly title?: string | null;
   readonly proposalId: string | null;
   readonly audioAssetId: string | null;
   readonly songId: string | null;
+  readonly needsHumanReview?: boolean;
+  readonly autoPreparedForStand?: boolean;
   readonly errorMessage: string | null;
   readonly createdAt: string;
   readonly completedAt: string | null;
+}
+
+export interface AutoConvertAudioResultDTO extends AudioJobStatusDTO {
+  readonly checksumSha256: string;
+  readonly deduplicated: boolean;
+}
+
+export interface MusicLibraryItemDTO {
+  readonly songId: string;
+  readonly title: string;
+  readonly artist: string | null;
+  readonly hasOriginalAudio: boolean;
+  readonly audioAssetId: string | null;
+  readonly processingStatus: 'READY' | 'PROCESSING' | 'NEEDS_REVIEW' | 'FAILED' | 'VISUAL_ONLY' | 'DRAFT';
+  readonly friendlyStatusLabel: string;
+  readonly availableReadingFormats: ReadonlyArray<
+    'Partitura' | 'Cifrado con Letra' | 'Cifrado armónico' | 'Letra Sola' | 'Tablatura'
+  >;
+  readonly availableInstruments: readonly string[];
+  readonly lastUpdatedAt: string;
+  readonly humanReviewStatus: 'NO_REVIEW_NEEDED' | 'RECOMMENDED' | 'IN_REVIEW' | 'APPROVED' | 'REJECTED';
+  readonly latestProposalId: string | null;
+  readonly latestJobId: string | null;
+  readonly detectedKey: string | null;
+  readonly detectedBpm: number | null;
+}
+
+export interface AudioWorkerHealthDTO {
+  readonly ready: boolean;
+  readonly workerScriptExists: boolean;
+  readonly daemonAlive: boolean;
+  readonly daemonBusy: boolean;
 }
 
 export interface AudioQualityReportDTO {

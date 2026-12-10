@@ -44,6 +44,7 @@ const WORKER_ENV_ALLOWLIST = [
   'VIRTUAL_ENV',
   'FFMPEG_BINARY',
   'IMAGEIO_FFMPEG_EXE',
+  'AUDIO_WORKER_LOCAL_ONLY',
 ] as const;
 
 /**
@@ -86,6 +87,16 @@ export interface PythonWorkerPingResult {
   readonly status: string;
   readonly workerVersion: string;
   readonly pythonVersion: string;
+  readonly daemonMode?: boolean;
+  readonly modelsCached?: number;
+}
+
+export interface PythonWorkerHealthStatus {
+  readonly ready: boolean;
+  readonly workerScriptExists: boolean;
+  readonly daemonAlive: boolean;
+  readonly daemonBusy: boolean;
+  readonly idleTtlMs: number;
 }
 
 export interface PythonWorkerInspectResult {
@@ -371,6 +382,11 @@ export function resolveRepoRoot(startDir: string = __dirname): string {
 export class PythonAudioWorkerBridge {
   private pythonExecutable: string | null = null;
   private workerScriptPath: string;
+  private daemonProc: ReturnType<typeof spawn> | null = null;
+  private daemonBusy = false;
+  private daemonIdleTimer: NodeJS.Timeout | null = null;
+  private daemonQueue: Promise<void> = Promise.resolve();
+  private readonly defaultIdleTtlMs: number;
 
   public constructor(customPythonPath?: string, customScriptPath?: string) {
     const repoRoot = resolveRepoRoot(__dirname);
@@ -378,6 +394,43 @@ export class PythonAudioWorkerBridge {
       customScriptPath ?? path.resolve(repoRoot, 'workers/audio_worker/main.py');
     if (customPythonPath) {
       this.pythonExecutable = customPythonPath;
+    }
+    this.defaultIdleTtlMs = process.env.NODE_ENV === 'test' ? 3_000 : 10 * 60 * 1000;
+  }
+
+  public getWorkerHealth(): PythonWorkerHealthStatus {
+    const workerScriptExists = fs.existsSync(this.workerScriptPath);
+    const pythonExe = this.resolvePythonExecutable();
+    const pythonExists =
+      pythonExe === 'python' || pythonExe === 'python3' ? true : fs.existsSync(pythonExe);
+    return {
+      ready: workerScriptExists && pythonExists,
+      workerScriptExists,
+      daemonAlive: Boolean(this.daemonProc && !this.daemonProc.killed && this.daemonProc.exitCode === null),
+      daemonBusy: this.daemonBusy,
+      idleTtlMs: this.defaultIdleTtlMs,
+    };
+  }
+
+  public async shutdownWarmWorker(): Promise<void> {
+    if (this.daemonIdleTimer) {
+      clearTimeout(this.daemonIdleTimer);
+      this.daemonIdleTimer = null;
+    }
+    const proc = this.daemonProc;
+    this.daemonProc = null;
+    if (!proc || proc.killed || proc.exitCode !== null) {
+      return;
+    }
+    try {
+      proc.stdin?.end();
+    } catch {
+      // ignore end error
+    }
+    try {
+      proc.kill('SIGTERM');
+    } catch {
+      // ignore kill error
     }
   }
 
@@ -532,7 +585,7 @@ export class PythonAudioWorkerBridge {
 
     const resolvedSource = path.resolve(sourcePath);
     const pythonExe = this.resolvePythonExecutable();
-    const timeoutMs = options.timeoutMs ?? 360000;
+    const timeoutMs = options.timeoutMs ?? 720000;
 
     const requestPayload: Record<string, unknown> = {
       contractVersion: '1.0',
@@ -546,7 +599,7 @@ export class PythonAudioWorkerBridge {
       ...(options.languageHint !== undefined ? { languageHint: options.languageHint } : {}),
     };
 
-    const data = await this.executeSubprocess(
+    const data = await this.executeInWarmDaemon(
       pythonExe,
       requestPayload,
       timeoutMs,
@@ -555,6 +608,203 @@ export class PythonAudioWorkerBridge {
     );
 
     return data as unknown as PythonWorkerAnalysisResult;
+  }
+
+  private scheduleDaemonIdleShutdown(): void {
+    if (this.daemonIdleTimer) {
+      clearTimeout(this.daemonIdleTimer);
+    }
+    this.daemonIdleTimer = setTimeout(() => {
+      if (!this.daemonBusy) {
+        void this.shutdownWarmWorker();
+      }
+    }, this.defaultIdleTtlMs);
+    this.daemonIdleTimer.unref?.();
+  }
+
+  /**
+   * Ejecuta comandos pesados (ANALYZE_AUDIO) en un daemon Python persistente por iglesia,
+   * reutilizando en memoria los pesos de Demucs y Basic Pitch ONNX entre canciones consecutivas.
+   */
+  public async executeInWarmDaemon(
+    pythonExe: string,
+    requestPayload: Record<string, unknown>,
+    timeoutMs: number,
+    onProgress?: WorkerProgressCallback,
+    signal?: AbortSignal
+  ): Promise<Record<string, unknown>> {
+    const runTask = async (): Promise<Record<string, unknown>> => {
+      if (this.daemonIdleTimer) {
+        clearTimeout(this.daemonIdleTimer);
+        this.daemonIdleTimer = null;
+      }
+      if (signal?.aborted) {
+        throw new ValidationError('Ejecución del worker de audio cancelada por AbortSignal.');
+      }
+
+      this.daemonBusy = true;
+      try {
+        if (!this.daemonProc || this.daemonProc.killed || this.daemonProc.exitCode !== null || !this.daemonProc.stdin?.writable) {
+          this.daemonProc = spawn(pythonExe, ['-X', 'utf8', this.workerScriptPath, '--daemon'], {
+            stdio: ['pipe', 'pipe', 'pipe'],
+            windowsHide: true,
+            env: buildSanitizedWorkerEnv(),
+          });
+          this.daemonProc.stdout?.setEncoding('utf8');
+          this.daemonProc.stderr?.setEncoding('utf8');
+          this.daemonProc.unref?.();
+        }
+
+        const proc = this.daemonProc;
+        const jobId = String(requestPayload['jobId'] ?? '');
+
+        return await new Promise<Record<string, unknown>>((resolve, reject) => {
+          let isSettled = false;
+          let timer: NodeJS.Timeout | null = null;
+          let stderrBuf = '';
+          let rl: readline.Interface | null = null;
+
+          const killAndResetDaemon = () => {
+            this.daemonProc = null;
+            try {
+              proc.kill('SIGTERM');
+              const k = setTimeout(() => {
+                if (!proc.killed) {
+                  try {
+                    proc.kill('SIGKILL');
+                  } catch {
+                    // ignore
+                  }
+                }
+              }, 1500);
+              k.unref?.();
+            } catch {
+              // ignore
+            }
+          };
+
+          const cleanup = () => {
+            if (timer) clearTimeout(timer);
+            if (signal) signal.removeEventListener('abort', onAbort);
+            if (rl) {
+              rl.removeAllListeners('line');
+              rl.close();
+            }
+            proc.stderr?.off('data', onStderr);
+            proc.off('close', onClose);
+            proc.off('error', onProcError);
+          };
+
+          const settle = (err?: Error, data?: Record<string, unknown>) => {
+            if (isSettled) return;
+            isSettled = true;
+            cleanup();
+            if (err) reject(err);
+            else resolve(data!);
+          };
+
+          const onAbort = () => {
+            killAndResetDaemon();
+            settle(new ValidationError('Ejecución del worker de audio cancelada por AbortSignal.'));
+          };
+
+          const onStderr = (chunk: string | Buffer) => {
+            stderrBuf += chunk.toString();
+          };
+
+          const onClose = (code: number | null) => {
+            if (this.daemonProc === proc) {
+              this.daemonProc = null;
+            }
+            if (!isSettled) {
+              settle(
+                new PythonWorkerError(
+                  `El daemon de audio finalizó inesperadamente (código ${code ?? 'null'}). Detalle: ${stderrBuf.trim() || 'Sin salida.'}`,
+                  'PROCESS_EXIT_ERROR'
+                )
+              );
+            }
+          };
+
+          const onProcError = (err: Error) => {
+            if (this.daemonProc === proc) {
+              this.daemonProc = null;
+            }
+            settle(new PythonWorkerError(`Fallo en daemon Python (${pythonExe}): ${err.message}`, 'SPAWN_ERROR'));
+          };
+
+          if (signal) signal.addEventListener('abort', onAbort, { once: true });
+          proc.stderr?.on('data', onStderr);
+          proc.once('close', onClose);
+          proc.once('error', onProcError);
+
+          rl = readline.createInterface({ input: proc.stdout!, crlfDelay: Infinity });
+          rl.on('line', (line) => {
+            const trimmed = line.trim();
+            if (!trimmed) return;
+            try {
+              const parsed = JSON.parse(trimmed);
+              if (parsed.jobId && parsed.jobId !== jobId) {
+                return;
+              }
+              if (parsed.type === 'PROGRESS' && onProgress && typeof parsed.progress === 'number') {
+                onProgress(parsed.progress, parsed.stage || '');
+              } else if (parsed.type === 'RESULT' && parsed.data) {
+                settle(undefined, parsed.data as Record<string, unknown>);
+              } else if (parsed.type === 'ERROR') {
+                settle(
+                  new PythonWorkerError(
+                    parsed.message || 'Error desconocido del worker de audio Python.',
+                    parsed.errorCode || 'WORKER_ERROR'
+                  )
+                );
+              }
+            } catch {
+              // ignore non-json stdout noise
+            }
+          });
+
+          timer = setTimeout(() => {
+            killAndResetDaemon();
+            settle(
+              new PythonWorkerError(
+                `Tiempo de espera agotado (${timeoutMs}ms) en el daemon de audio Python.`,
+                'WORKER_TIMEOUT'
+              )
+            );
+          }, timeoutMs);
+          timer.unref?.();
+
+          try {
+            proc.stdin!.write(JSON.stringify(requestPayload) + '\n');
+          } catch (writeErr) {
+            killAndResetDaemon();
+            settle(
+              new PythonWorkerError(
+                `Error enviando trabajo al daemon Python: ${writeErr instanceof Error ? writeErr.message : String(writeErr)}`,
+                'SPAWN_ERROR'
+              )
+            );
+          }
+        });
+      } finally {
+        this.daemonBusy = false;
+        this.scheduleDaemonIdleShutdown();
+      }
+    };
+
+    const prev = this.daemonQueue;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    this.daemonQueue = prev.then(() => gate);
+    await prev;
+    try {
+      return await runTask();
+    } finally {
+      release();
+    }
   }
 
   private executeSubprocess(

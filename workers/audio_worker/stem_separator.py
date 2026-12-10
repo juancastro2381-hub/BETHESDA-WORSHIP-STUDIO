@@ -16,6 +16,53 @@ import numpy as np
 
 
 _MODELS_CACHE_DIR = Path(__file__).resolve().parent / "cache" / "torch"
+_DEMUCS_MODEL_CACHE: dict[str, object] = {}
+
+
+def get_cached_demucs_model_count() -> int:
+    return len(_DEMUCS_MODEL_CACHE)
+
+
+def _has_local_demucs_checkpoints(hub_dir: Path) -> bool:
+    ckpt_dir = hub_dir / "checkpoints"
+    if not ckpt_dir.exists():
+        return False
+    return any(ckpt_dir.glob("*.th")) or any(ckpt_dir.glob("*.yaml"))
+
+
+def _has_local_hf_demucs_cache(model_name: str = "") -> bool:
+    hf_hub_env = os.environ.get("HF_HUB_CACHE", "").strip()
+    if hf_hub_env:
+        hf_hub = Path(hf_hub_env)
+    else:
+        hf_home_env = os.environ.get("HF_HOME", "").strip()
+        hf_hub = (Path(hf_home_env) / "hub") if hf_home_env else (Path.home() / ".cache" / "huggingface" / "hub")
+    if not hf_hub.exists():
+        return False
+
+    want_6s = "6s" in model_name.lower()
+    for entry in hf_hub.iterdir():
+        if not entry.is_dir():
+            continue
+        low = entry.name.lower()
+        if not low.startswith("models--") or "demucs" not in low:
+            continue
+        if want_6s and "6s" not in low:
+            continue
+        snap_dir = entry / "snapshots"
+        if snap_dir.exists() and any(p.is_file() for p in snap_dir.rglob("*")):
+            return True
+    if want_6s:
+        for entry in hf_hub.iterdir():
+            if not entry.is_dir():
+                continue
+            low = entry.name.lower()
+            if not low.startswith("models--") or "demucs" not in low:
+                continue
+            snap_dir = entry / "snapshots"
+            if snap_dir.exists() and any(p.is_file() for p in snap_dir.rglob("*")):
+                return True
+    return False
 
 
 @dataclass
@@ -103,14 +150,32 @@ def separate_audio_stems(
     torch.set_num_threads(max(1, min(6, cpu_count // 2 or 2)))
 
     model_name = preferred_model
+    local_only = os.environ.get("AUDIO_WORKER_LOCAL_ONLY", "").strip() == "1"
+
+    def _load_or_get(name: str):
+        cached = _DEMUCS_MODEL_CACHE.get(name)
+        if cached is not None:
+            return cached
+        if local_only and not (_has_local_demucs_checkpoints(hub_dir) or _has_local_hf_demucs_cache(name)):
+            raise FileNotFoundError(
+                f"Peso local de Demucs no encontrado en cache ({hub_dir} ni HuggingFace Hub) y AUDIO_WORKER_LOCAL_ONLY=1."
+            )
+        if local_only:
+            os.environ["HF_HUB_OFFLINE"] = "1"
+        loaded = get_model(name)
+        loaded.eval()
+        loaded.to("cpu")
+        _DEMUCS_MODEL_CACHE[name] = loaded
+        return loaded
+
     model = None
     try:
-        model = get_model(model_name)
+        model = _load_or_get(model_name)
     except Exception as exc_6s:
         warnings.append(f"No se pudo cargar modelo '{model_name}' ({exc_6s}); intentando respaldo 'htdemucs'.")
         model_name = "htdemucs"
         try:
-            model = get_model(model_name)
+            model = _load_or_get(model_name)
         except Exception as exc_4s:
             return SeparationOutcome(
                 performed=False,
@@ -119,9 +184,7 @@ def separate_audio_stems(
                 warnings=[f"No se pudieron cargar pesos locales de Demucs: {exc_4s}"],
             )
 
-    model.eval()
     device = "cpu"
-    model.to(device)
 
     mix_tensor = torch.from_numpy(y_stereo_44100.astype(np.float32)).unsqueeze(0).to(device)
 

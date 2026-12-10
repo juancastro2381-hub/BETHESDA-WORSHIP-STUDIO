@@ -341,6 +341,26 @@ const UpdateAudioDraftBodySchema = z.object({
   proposedChordPro: z.string().max(100000).optional(),
   verifiedLyrics: z.string().max(20000).optional(),
   selectedInstrument: SupportedInstrumentSchema.optional(),
+  sections: z
+    .array(
+      z.object({
+        label: z.string().min(1).max(120),
+        type: z.string().min(1).max(40),
+        startMeasure: z.number().int().min(1),
+        measureCount: z.number().int().min(1),
+      })
+    )
+    .max(100)
+    .optional(),
+  measureChords: z
+    .array(
+      z.object({
+        measureNumber: z.number().int().min(1),
+        chords: z.array(z.string().min(1).max(24)).max(16),
+      })
+    )
+    .max(1000)
+    .optional(),
   reason: z.string().max(1000).optional(),
 });
 
@@ -391,7 +411,11 @@ export const globalAudioService = new AudioService(
 
 export const globalAudioTranscriptionService = new AudioTranscriptionService(
   new LocalFileSystemAudioStorageProvider(env.AUDIO_STORAGE_PATH, env.MAX_AUDIO_FILE_SIZE_BYTES),
-  globalPythonAudioWorkerBridge
+  globalPythonAudioWorkerBridge,
+  undefined,
+  undefined,
+  new DrizzleSongRepository(),
+  globalAudioService
 );
 
 export const audioRoutes: FastifyPluginAsync = async (fastify) => {
@@ -401,6 +425,10 @@ export const audioRoutes: FastifyPluginAsync = async (fastify) => {
   const auditService = new AuditService(new DrizzleAuditLogRepository());
 
   const audioService = globalAudioService;
+
+  fastify.addHook('onClose', async () => {
+    await globalPythonAudioWorkerBridge.shutdownWarmWorker();
+  });
 
   fastify.addContentTypeParser(
     'multipart/form-data',
@@ -1075,6 +1103,163 @@ export const audioRoutes: FastifyPluginAsync = async (fastify) => {
 
       return reply.status(200).send({
         data: artifact,
+      });
+    }
+  );
+
+  // =========================================================================
+  // MASTER PLATFORM — AUTOMATIC SINGLE-STEP AUDIO WORKFLOW & LIBRARY APIS
+  // =========================================================================
+
+  // 15. POST /api/v1/audio/auto-convert - Subir archivo de audio e iniciar flujo automático completo en 1 paso
+  fastify.post(
+    '/audio/auto-convert',
+    {
+      bodyLimit: AUDIO_UPLOAD_HTTP_BODY_LIMIT,
+      preHandler: [authGuard.requirePermission('songs:create', true)],
+    },
+    async (request, reply) => {
+      const normalized = normalizeAudioUploadPayload(request);
+      const user = request.user!;
+      const q = (request.query as Record<string, unknown> | undefined) ?? {};
+      const enableLyricsAsr = q['enableLyricsAsr'] === 'true' || q['enableLyricsAsr'] === '1';
+      const languageHint = typeof q['languageHint'] === 'string' ? q['languageHint'] : undefined;
+      const forceReprocess = q['forceReprocess'] === 'true' || q['forceReprocess'] === '1';
+      const songIdParam =
+        typeof q['songId'] === 'string' && z.string().uuid().safeParse(q['songId']).success
+          ? q['songId']
+          : undefined;
+
+      const result = await globalAudioTranscriptionService.autoConvertAudioUpload(
+        {
+          title: normalized.title,
+          filename: normalized.filename,
+          mimeType: normalized.mimeType,
+          buffer: normalized.buffer,
+          songId: songIdParam,
+          durationSeconds: normalized.durationSeconds,
+          idempotencyKey: normalized.idempotencyKey,
+          enableLyricsAsr,
+          languageHint,
+          forceReprocess,
+        },
+        {
+          id: user.sub,
+          role: user.role,
+          email: user.email,
+        }
+      );
+
+      return reply.status(result.deduplicated ? 200 : 202).send({
+        data: result,
+      });
+    }
+  );
+
+  // 16. GET /api/v1/audio/jobs - Listar trabajos persistentes de conversión de audio del usuario / iglesia
+  fastify.get(
+    '/audio/jobs',
+    {
+      preHandler: [authGuard.requirePermission('songs:read', true)],
+    },
+    async (request, reply) => {
+      const user = request.user!;
+      const jobs = await globalAudioTranscriptionService.listAudioJobs({
+        id: user.sub,
+        role: user.role,
+        email: user.email,
+      });
+
+      return reply.status(200).send({
+        data: jobs,
+      });
+    }
+  );
+
+  // 17. POST /api/v1/audio/jobs/:jobId/retry - Reintentar trabajo fallido o cancelado preservando audio original
+  fastify.post(
+    '/audio/jobs/:jobId/retry',
+    {
+      preHandler: [authGuard.requirePermission('songs:create', true)],
+    },
+    async (request, reply) => {
+      const { jobId } = AudioJobIdParamSchema.parse(request.params);
+      const user = request.user!;
+      const retried = await globalAudioTranscriptionService.retryAudioJob(jobId, {
+        id: user.sub,
+        role: user.role,
+        email: user.email,
+      });
+
+      return reply.status(202).send({
+        data: retried,
+      });
+    }
+  );
+
+  // 18. POST /api/v1/audio/jobs/:jobId/cancel - Cancelar procesamiento activo o en cola sin dañar canciones
+  fastify.post(
+    '/audio/jobs/:jobId/cancel',
+    {
+      preHandler: [authGuard.requirePermission('songs:update_draft', true)],
+    },
+    async (request, reply) => {
+      const { jobId } = AudioJobIdParamSchema.parse(request.params);
+      const user = request.user!;
+      const cancelled = await globalAudioTranscriptionService.cancelAudioJob(jobId, {
+        id: user.sub,
+        role: user.role,
+        email: user.email,
+      });
+
+      return reply.status(200).send({
+        data: cancelled,
+      });
+    }
+  );
+
+  // 19. GET /api/v1/audio/library - Biblioteca amigable de canciones y formatos disponibles en el atril
+  fastify.get(
+    '/audio/library',
+    {
+      preHandler: [authGuard.requirePermission('songs:read', true)],
+    },
+    async (request, reply) => {
+      const user = request.user!;
+      const q = (request.query as Record<string, unknown> | undefined) ?? {};
+      const search = typeof q['search'] === 'string' ? q['search'] : undefined;
+      const statusFilter = typeof q['status'] === 'string' ? q['status'] : undefined;
+
+      const items = await globalAudioTranscriptionService.getMusicLibrarySummary(
+        {
+          id: user.sub,
+          role: user.role,
+          email: user.email,
+        },
+        { search, statusFilter }
+      );
+
+      return reply.status(200).send({
+        data: items,
+      });
+    }
+  );
+
+  // 20. GET /api/v1/audio/worker/health - Estado no-sensible del motor local de audio
+  fastify.get(
+    '/audio/worker/health',
+    {
+      preHandler: [authGuard.requirePermission('songs:read', true)],
+    },
+    async (_request, reply) => {
+      const status = globalPythonAudioWorkerBridge.getWorkerHealth();
+      return reply.status(200).send({
+        data: {
+          ready: status.ready,
+          workerScriptExists: status.workerScriptExists,
+          daemonAlive: status.daemonAlive,
+          daemonBusy: status.daemonBusy,
+        },
       });
     }
   );

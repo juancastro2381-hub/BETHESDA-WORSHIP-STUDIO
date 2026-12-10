@@ -13,7 +13,7 @@
  */
 
 import crypto from 'node:crypto';
-import { and, desc, eq, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, or } from 'drizzle-orm';
 import { db as defaultDb, type Database } from '../db/index.ts';
 import {
   audioAssets,
@@ -28,7 +28,11 @@ import {
 } from '../db/schema.ts';
 import { ForbiddenError, NotFoundError, ValidationError } from '../domain/errors.ts';
 import type { AuthenticatedUser } from '../domain/auth-types.ts';
+import { validateAudioBuffer } from '../domain/audio/audio-signature-validator.ts';
 import { DrizzleAuditLogRepository, type IAuditLogRepository } from '../repositories/audit-repository.ts';
+import { DrizzleAudioRepository } from '../repositories/audio-repository.ts';
+import { DrizzleSongRepository } from '../repositories/song-repository.ts';
+import { AudioService } from './audio-service.ts';
 import { type IAudioStorageProvider } from '../domain/audio/storage-provider.ts';
 import {
   PythonAudioWorkerBridge,
@@ -57,6 +61,7 @@ import {
   LyricSyllable,
   InstrumentTrack,
   type InstrumentFamily,
+  type SectionType,
   CANONICAL_TPQN,
   MidiExportGatekeeper,
 } from '@bethesda/music-core/canonical-model';
@@ -182,6 +187,64 @@ export interface AudioDraftProposalDTO {
   readonly reviewedByUserId: string | null;
 }
 
+export type FriendlyAudioStageCode =
+  | 'RECEIVING'
+  | 'ANALYZING'
+  | 'IDENTIFYING'
+  | 'PREPARING_FORMATS'
+  | 'ORGANIZING_STAND'
+  | 'READY'
+  | 'FAILED'
+  | 'CANCELLED';
+
+export const FRIENDLY_AUDIO_STAGES: ReadonlyArray<{
+  readonly code: FriendlyAudioStageCode;
+  readonly label: string;
+}> = [
+  { code: 'RECEIVING', label: 'Recibiendo tu canción' },
+  { code: 'ANALYZING', label: 'Analizando la música' },
+  { code: 'IDENTIFYING', label: 'Identificando instrumentos y acordes' },
+  { code: 'PREPARING_FORMATS', label: 'Preparando partituras y cifrados' },
+  { code: 'ORGANIZING_STAND', label: 'Organizando el material para el atril' },
+  { code: 'READY', label: 'Tu material musical está listo' },
+];
+
+export function mapWorkerProgressToFriendlyStage(
+  progressPercent: number,
+  rawStage?: string | null
+): { code: FriendlyAudioStageCode; label: string } {
+  const lower = (rawStage ?? '').toLowerCase();
+  if (lower.includes('error') || lower.includes('failed')) {
+    return { code: 'FAILED', label: 'No pudimos completar el procesamiento de esta canción' };
+  }
+  if (lower.includes('cancel')) {
+    return { code: 'CANCELLED', label: 'Procesamiento cancelado por el usuario' };
+  }
+  if (progressPercent >= 100) {
+    return { code: 'READY', label: 'Tu material musical está listo' };
+  }
+  if (progressPercent >= 89) {
+    return { code: 'ORGANIZING_STAND', label: 'Organizando el material para el atril' };
+  }
+  if (progressPercent >= 73 || lower.includes('transcrib') || lower.includes('format') || lower.includes('musicxml')) {
+    return { code: 'PREPARING_FORMATS', label: 'Preparando partituras y cifrados' };
+  }
+  if (
+    progressPercent >= 35 ||
+    lower.includes('demucs') ||
+    lower.includes('separat') ||
+    lower.includes('chord') ||
+    lower.includes('basic pitch') ||
+    lower.includes('percussion')
+  ) {
+    return { code: 'IDENTIFYING', label: 'Identificando instrumentos y acordes' };
+  }
+  if (progressPercent >= 11) {
+    return { code: 'ANALYZING', label: 'Analizando la música' };
+  }
+  return { code: 'RECEIVING', label: 'Recibiendo tu canción' };
+}
+
 export interface AnalyzeAndTranscribeOptions {
   readonly verifiedLyrics?: string | undefined;
   readonly selectedInstrument?: SupportedReviewInstrument | undefined;
@@ -193,6 +256,8 @@ export interface AnalyzeAndTranscribeOptions {
   readonly enableLyricsAsr?: boolean | undefined;
   readonly languageHint?: string | undefined;
   readonly existingJobId?: string | undefined;
+  readonly autoPrepareStand?: boolean | undefined;
+  readonly signal?: AbortSignal | undefined;
 }
 
 export interface AudioJobStatusDTO {
@@ -200,12 +265,58 @@ export interface AudioJobStatusDTO {
   readonly status: string;
   readonly progress: number;
   readonly workflowState: AudioConversionWorkflowState;
+  readonly friendlyStageCode: FriendlyAudioStageCode;
+  readonly friendlyStageLabel: string;
+  readonly title?: string | null | undefined;
   readonly proposalId: string | null;
   readonly audioAssetId: string | null;
   readonly songId: string | null;
+  readonly needsHumanReview?: boolean | undefined;
+  readonly autoPreparedForStand?: boolean | undefined;
   readonly errorMessage: string | null;
   readonly createdAt: string;
   readonly completedAt: string | null;
+}
+
+export interface AutoConvertAudioInput {
+  readonly title: string;
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly buffer: Buffer;
+  readonly songId?: string | undefined;
+  readonly artist?: string | undefined;
+  readonly durationSeconds?: number | undefined;
+  readonly enableLyricsAsr?: boolean | undefined;
+  readonly languageHint?: string | undefined;
+  readonly selectedInstrument?: SupportedReviewInstrument | undefined;
+  readonly separationMode?: 'auto' | 'full' | 'disabled' | undefined;
+  readonly idempotencyKey?: string | undefined;
+  readonly forceReprocess?: boolean | undefined;
+}
+
+export interface AutoConvertAudioResultDTO extends AudioJobStatusDTO {
+  readonly checksumSha256: string;
+  readonly deduplicated: boolean;
+}
+
+export interface MusicLibraryItemDTO {
+  readonly songId: string;
+  readonly title: string;
+  readonly artist: string | null;
+  readonly hasOriginalAudio: boolean;
+  readonly audioAssetId: string | null;
+  readonly processingStatus: 'READY' | 'PROCESSING' | 'NEEDS_REVIEW' | 'FAILED' | 'VISUAL_ONLY' | 'DRAFT';
+  readonly friendlyStatusLabel: string;
+  readonly availableReadingFormats: ReadonlyArray<
+    'Partitura' | 'Cifrado con Letra' | 'Cifrado armónico' | 'Letra Sola' | 'Tablatura'
+  >;
+  readonly availableInstruments: readonly string[];
+  readonly lastUpdatedAt: string;
+  readonly humanReviewStatus: 'NO_REVIEW_NEEDED' | 'RECOMMENDED' | 'IN_REVIEW' | 'APPROVED' | 'REJECTED';
+  readonly latestProposalId: string | null;
+  readonly latestJobId: string | null;
+  readonly detectedKey: string | null;
+  readonly detectedBpm: number | null;
 }
 
 export interface UpdateAudioDraftInput {
@@ -216,6 +327,16 @@ export interface UpdateAudioDraftInput {
   readonly proposedChordPro?: string | undefined;
   readonly verifiedLyrics?: string | undefined;
   readonly selectedInstrument?: SupportedReviewInstrument | undefined;
+  readonly sections?: ReadonlyArray<{
+    readonly label: string;
+    readonly type: string;
+    readonly startMeasure: number;
+    readonly measureCount: number;
+  }> | undefined;
+  readonly measureChords?: ReadonlyArray<{
+    readonly measureNumber: number;
+    readonly chords: readonly string[];
+  }> | undefined;
   readonly reason?: string | undefined;
 }
 
@@ -295,15 +416,55 @@ export function repairLegacyUtf8Text(value: string): string {
 
 const TRANSCRIPTION_VERSION = 'ws-audio-03-v1.0';
 
+// Cola FIFO acotada para evitar que múltiples trabajos simultáneos saturen la CPU/RAM de la iglesia
+const MAX_CONCURRENT_AUDIO_JOBS = Math.min(
+  2,
+  Math.max(1, Number.parseInt(process.env.AUDIO_MAX_CONCURRENT_JOBS ?? '1', 10) || 1)
+);
+let activeAudioJobCount = 0;
+const activeAudioJobControllers = new Map<string, AbortController>();
+const pendingAudioQueue: Array<{ jobId: string; run: () => Promise<void>; onCancel?: () => void }> = [];
+
+function pumpAudioQueue(): void {
+  while (activeAudioJobCount < MAX_CONCURRENT_AUDIO_JOBS && pendingAudioQueue.length > 0) {
+    const next = pendingAudioQueue.shift()!;
+    activeAudioJobCount += 1;
+    void next
+      .run()
+      .catch(() => {})
+      .finally(() => {
+        activeAudioJobCount = Math.max(0, activeAudioJobCount - 1);
+        activeAudioJobControllers.delete(next.jobId);
+        pumpAudioQueue();
+      });
+  }
+}
+
 export class AudioTranscriptionService {
   private readonly importer = new UnifiedMusicImporter();
+  private readonly songRepo: DrizzleSongRepository;
+  private readonly audioService: AudioService;
 
   public constructor(
     private readonly storageProvider: IAudioStorageProvider,
     private readonly pythonWorkerBridge: PythonAudioWorkerBridge = globalPythonAudioWorkerBridge,
     private readonly db: Database = defaultDb,
-    private readonly auditRepo: IAuditLogRepository = new DrizzleAuditLogRepository()
-  ) {}
+    private readonly auditRepo: IAuditLogRepository = new DrizzleAuditLogRepository(),
+    songRepo?: DrizzleSongRepository,
+    audioService?: AudioService
+  ) {
+    this.songRepo = songRepo ?? new DrizzleSongRepository(this.db);
+    this.audioService =
+      audioService ??
+      new AudioService(
+        new DrizzleAudioRepository(this.db),
+        this.storageProvider,
+        this.songRepo,
+        undefined,
+        this.pythonWorkerBridge,
+        this.auditRepo
+      );
+  }
 
   /**
    * Ejecuta el flujo secuencial WS-AUDIO-02 (Análisis Python de 10 etapas) + WS-AUDIO-03 (Transcripción a borradores)
@@ -394,20 +555,26 @@ export class AudioTranscriptionService {
           separationMode: options.separationMode ?? 'auto',
           enableLyricsAsr: options.enableLyricsAsr ?? false,
           languageHint: options.languageHint,
-          timeoutMs: 360000,
+          timeoutMs: 720000,
+          signal: options.signal,
           onProgress: (pct, stage) => {
             if (pct - lastSavedProgress >= 5 && job) {
               lastSavedProgress = pct;
+              const mappedProgress = Math.min(74, Math.max(5, Math.round(pct * 0.75)));
+              const friendly = mapWorkerProgressToFriendlyStage(mappedProgress, stage);
               void this.db
                 .update(backgroundJobs)
                 .set({
-                  progress: Math.min(74, Math.max(5, Math.round(pct * 0.75))),
+                  progress: mappedProgress,
                   updatedAt: new Date(),
                   errorDetails: {
                     workflowState: 'ANALYSIS_RUNNING',
                     audioAssetId: asset.id,
                     songId: asset.songId,
+                    title: asset.title ?? song.title,
                     stage,
+                    friendlyStageCode: friendly.code,
+                    friendlyStageLabel: friendly.label,
                   },
                 })
                 .where(eq(backgroundJobs.id, job.id))
@@ -430,6 +597,7 @@ export class AudioTranscriptionService {
       }
 
       // Actualizar estado intermedio a TRANSCRIPTION_RUNNING (WS-AUDIO-03)
+      const prepFriendly = mapWorkerProgressToFriendlyStage(75, 'Preparando partituras y cifrados');
       await this.db
         .update(backgroundJobs)
         .set({
@@ -439,8 +607,11 @@ export class AudioTranscriptionService {
             workflowState: 'TRANSCRIPTION_RUNNING',
             audioAssetId: asset.id,
             songId: asset.songId,
+            title: asset.title ?? song.title,
             analysisStatus: analysis.overallStatus,
             overallConfidence: analysis.overallConfidence,
+            friendlyStageCode: prepFriendly.code,
+            friendlyStageLabel: prepFriendly.label,
           },
         })
         .where(eq(backgroundJobs.id, job.id));
@@ -564,6 +735,7 @@ export class AudioTranscriptionService {
           reason: `Borrador creado desde análisis acústico (${analysis.analysisVersion}).`,
         });
 
+        const readyFriendly = mapWorkerProgressToFriendlyStage(100, 'ready');
         await tx
           .update(backgroundJobs)
           .set({
@@ -577,11 +749,14 @@ export class AudioTranscriptionService {
               proposalId,
               audioAssetId: asset.id,
               songId: asset.songId,
+              title: resolvedTitle,
               checksumSha256: asset.checksumSha256,
               detectedKey: resolvedKey,
               detectedBpm: resolvedBpm,
               detectedTimeSignature: resolvedTimeSig,
               overallConfidence: analysis.overallConfidence,
+              friendlyStageCode: readyFriendly.code,
+              friendlyStageLabel: readyFriendly.label,
               canonicalPayload: canonicalJson,
               targetFormat: 'CHORD_PRO',
               mimeType: 'text/plain',
@@ -613,19 +788,28 @@ export class AudioTranscriptionService {
 
       return await this.getDraftById(audioId, proposalId, user);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const aborted = options.signal?.aborted || (err instanceof ValidationError && err.message.includes('AbortSignal'));
+      const msg = aborted
+        ? 'Procesamiento cancelado por el usuario.'
+        : err instanceof Error
+          ? err.message
+          : String(err);
+      const errFriendly = mapWorkerProgressToFriendlyStage(100, aborted ? 'cancelled' : 'failed');
       await this.db
         .update(backgroundJobs)
         .set({
-          status: 'FAILED',
-          progress: 100,
-          errorCode: 'AUDIO_ANALYSIS_OR_TRANSCRIPTION_FAILED',
+          status: aborted ? 'CANCELLED' : 'FAILED',
+          progress: aborted ? lastSavedProgress : 100,
+          errorCode: aborted ? 'JOB_CANCELLED' : 'AUDIO_ANALYSIS_OR_TRANSCRIPTION_FAILED',
           completedAt: new Date(),
           updatedAt: new Date(),
           errorDetails: {
             workflowState: 'FAILED',
             audioAssetId: asset.id,
             songId: asset.songId,
+            title: asset.title ?? song.title,
+            friendlyStageCode: errFriendly.code,
+            friendlyStageLabel: errFriendly.label,
             message: msg,
           },
         })
@@ -634,8 +818,243 @@ export class AudioTranscriptionService {
     }
   }
 
+  private buildJobStatusDto(
+    job: typeof backgroundJobs.$inferSelect,
+    fallbackTitle?: string | null
+  ): AudioJobStatusDTO {
+    const details = (job.errorDetails as Record<string, unknown> | null) ?? {};
+    const statusStr = String(job.status);
+    const defaultFriendly =
+      statusStr === 'CANCELLED'
+        ? mapWorkerProgressToFriendlyStage(100, 'cancelled')
+        : statusStr === 'FAILED'
+          ? mapWorkerProgressToFriendlyStage(100, 'failed')
+          : statusStr === 'REVIEW_REQUIRED' || statusStr === 'COMPLETED'
+            ? mapWorkerProgressToFriendlyStage(100, 'ready')
+            : mapWorkerProgressToFriendlyStage(job.progress, typeof details['stage'] === 'string' ? details['stage'] : undefined);
+
+    const friendlyStageCode =
+      (details['friendlyStageCode'] as FriendlyAudioStageCode | undefined) ?? defaultFriendly.code;
+    const friendlyStageLabel =
+      typeof details['friendlyStageLabel'] === 'string' && details['friendlyStageLabel'].trim()
+        ? details['friendlyStageLabel']
+        : defaultFriendly.label;
+
+    return {
+      jobId: job.id,
+      status: job.status,
+      progress: job.progress,
+      workflowState: (details['workflowState'] as AudioConversionWorkflowState) ?? 'ANALYSIS_RUNNING',
+      friendlyStageCode,
+      friendlyStageLabel,
+      title: typeof details['title'] === 'string' ? details['title'] : (fallbackTitle ?? job.inputRef ?? null),
+      proposalId: typeof details['proposalId'] === 'string' ? details['proposalId'] : null,
+      audioAssetId: typeof details['audioAssetId'] === 'string' ? details['audioAssetId'] : (job.correlationId ?? null),
+      songId: typeof details['songId'] === 'string' ? details['songId'] : null,
+      needsHumanReview: typeof details['needsHumanReview'] === 'boolean' ? details['needsHumanReview'] : undefined,
+      autoPreparedForStand:
+        typeof details['autoPreparedForStand'] === 'boolean' ? details['autoPreparedForStand'] : undefined,
+      errorMessage: typeof details['message'] === 'string' ? details['message'] : null,
+      createdAt: job.createdAt.toISOString(),
+      completedAt: job.completedAt ? job.completedAt.toISOString() : null,
+    };
+  }
+
+  private async prepareDraftContainerForStand(
+    songId: string,
+    draft: AudioDraftProposalDTO,
+    asset: AudioAsset,
+    userId: string,
+    needsHumanReview: boolean
+  ): Promise<boolean> {
+    const [songRow] = await this.db.select().from(songs).where(eq(songs.id, songId)).limit(1);
+    if (!songRow || songRow.status === 'APPROVED') {
+      return false;
+    }
+
+    const canonical = CanonicalDeserializer.deserialize(draft.proposedCanonicalPayload);
+    const enrichedCanonical = new CanonicalMusicPayload({
+      version: canonical.version,
+      title: draft.title || songRow.title,
+      timeline: canonical.timeline,
+      sections: [...canonical.sections],
+      measures: [...canonical.measures],
+      instrumentTracks: [...canonical.instrumentTracks],
+      metadata: {
+        ...(canonical.metadata ?? {}),
+        isVisualOnly: false,
+        isAudioDerived: true,
+        isAudioContainerDraft: false,
+        autoPreparedForStand: true,
+        needsHumanReview,
+        approvalStatus: needsHumanReview ? 'REVIEW_REQUIRED' : 'DRAFT_READY',
+        sourceAudioAssetId: asset.id,
+        audioAssetId: asset.id,
+        audioFilename: asset.filename,
+        sourceAudioSha256: asset.checksumSha256,
+        proposalId: draft.proposalId,
+        key: draft.detectedKey ?? undefined,
+        bpm: draft.detectedBpm ?? undefined,
+        timeSignature: draft.detectedTimeSignature ?? undefined,
+      },
+    });
+
+    const serialized = CanonicalSerializer.serialize(enrichedCanonical);
+    const stats = CanonicalSerializer.extractStatistics(enrichedCanonical);
+    const resolvedSourceFormat =
+      stats.totalNotes > 0 ? 'MUSIC_XML' : stats.totalChords > 0 ? 'CHORD_PRO' : 'INTERNAL';
+
+    const existingVersions = await this.db
+      .select()
+      .from(songVersions)
+      .where(eq(songVersions.songId, songId))
+      .orderBy(desc(songVersions.versionNumber))
+      .limit(1);
+
+    const latestVersion = existingVersions[0];
+    if (
+      latestVersion &&
+      ((latestVersion.totalMeasures === 0 && latestVersion.totalNotes === 0 && latestVersion.totalChords === 0) ||
+        latestVersion.name.startsWith('Material Preparado'))
+    ) {
+      await this.db
+        .update(songVersions)
+        .set({
+          name: 'Material Preparado para Atril',
+          description: `Generado automáticamente desde "${asset.filename}" (${draft.analysisVersion}).`,
+          sourceFormat: resolvedSourceFormat,
+          canonicalPayload: serialized,
+          totalMeasures: stats.totalMeasures,
+          totalNotes: stats.totalNotes,
+          totalChords: stats.totalChords,
+        })
+        .where(eq(songVersions.id, latestVersion.id));
+
+      await this.db
+        .update(songs)
+        .set({
+          title: draft.title || songRow.title,
+          defaultKey: draft.detectedKey ?? songRow.defaultKey,
+          defaultBpm: draft.detectedBpm ?? songRow.defaultBpm,
+          timeSignature: draft.detectedTimeSignature ?? songRow.timeSignature,
+          currentVersionId: latestVersion.id,
+          updatedByUserId: userId,
+          updatedAt: new Date(),
+        })
+        .where(eq(songs.id, songId));
+      return true;
+    }
+
+    return false;
+  }
+
   /**
-   * Inicia análisis acústico asíncrono en background_jobs (HTTP 202 Accepted) para pistas largas con Demucs.
+   * Flujo unificado de un solo paso para músicos: valida firma binaria, deduplica clics repetidos,
+   * crea contenedor si no se indica canción, preserva audio original SHA-256 y arranca el análisis en cola.
+   */
+  public async autoConvertAudioUpload(
+    input: AutoConvertAudioInput,
+    user: AuthenticatedUser
+  ): Promise<AutoConvertAudioResultDTO> {
+    if (!user?.id) {
+      throw new ValidationError('Se requiere un usuario autenticado para convertir una grabación.');
+    }
+
+    const sig = validateAudioBuffer(input.buffer, input.mimeType);
+    const checksumSha256 = crypto.createHash('sha256').update(input.buffer).digest('hex');
+
+    if (!input.forceReprocess) {
+      const recentJobs = await this.db
+        .select()
+        .from(backgroundJobs)
+        .where(
+          and(
+            eq(backgroundJobs.jobType, 'AUDIO_TRANSCRIPTION'),
+            eq(backgroundJobs.userId, user.id),
+            inArray(backgroundJobs.status, ['PENDING', 'PROCESSING'])
+          )
+        )
+        .orderBy(desc(backgroundJobs.createdAt))
+        .limit(10);
+
+      for (const existing of recentJobs) {
+        const details = (existing.errorDetails as Record<string, unknown> | null) ?? {};
+        if (details['checksumSha256'] === checksumSha256) {
+          return {
+            ...this.buildJobStatusDto(existing, input.title),
+            checksumSha256,
+            deduplicated: true,
+          };
+        }
+      }
+    }
+
+    let targetSongId = input.songId;
+    if (!targetSongId) {
+      const cleanTitle = (input.title || input.filename.replace(/\.[^/.]+$/, '') || 'Nueva canción').trim();
+      const emptyTimeline = new Timeline({
+        tpqn: CANONICAL_TPQN,
+        tempoMap: new TempoMap([]),
+        measureCount: 0,
+        totalDurationTicks: 0,
+      });
+      const placeholder = new CanonicalMusicPayload({
+        title: cleanTitle,
+        timeline: emptyTimeline,
+        sections: [],
+        measures: [],
+        instrumentTracks: [],
+        metadata: {
+          isAudioContainerDraft: true,
+          approvalStatus: 'AUDIO_PRESERVED',
+          ...(input.artist?.trim() ? { artist: input.artist.trim() } : {}),
+        },
+      });
+      const createdSong = await this.songRepo.create({
+        title: cleanTitle,
+        artist: input.artist?.trim() ?? null,
+        defaultKey: null,
+        defaultBpm: null,
+        timeSignature: null,
+        status: 'DRAFT',
+        versionName: 'Contenedor de Audio (Sin Transcribir)',
+        versionDescription: 'Canción creada automáticamente para procesar audio original.',
+        sourceFormat: 'INTERNAL',
+        canonicalPayload: CanonicalSerializer.serialize(placeholder),
+      });
+      targetSongId = createdSong.song.id;
+    }
+
+    const preservedAsset = await this.audioService.uploadAudio({
+      songId: targetSongId,
+      title: input.title,
+      filename: input.filename,
+      mimeType: sig.mimeType ?? input.mimeType,
+      buffer: input.buffer,
+      durationSeconds: input.durationSeconds,
+      uploadedByUserId: user.id,
+      verifyWithPythonWorker: false,
+      idempotencyKey: input.idempotencyKey ?? `auto-${user.id}-${targetSongId}-${checksumSha256.slice(0, 16)}`,
+    });
+
+    const jobStatus = await this.enqueueAudioAnalysisJob(preservedAsset.id, user, {
+      titleOverride: input.title,
+      separationMode: input.separationMode ?? 'auto',
+      enableLyricsAsr: input.enableLyricsAsr ?? false,
+      languageHint: input.languageHint ?? 'es',
+      selectedInstrument: input.selectedInstrument ?? 'GUITAR',
+      autoPrepareStand: true,
+    });
+
+    return {
+      ...jobStatus,
+      checksumSha256,
+      deduplicated: false,
+    };
+  }
+
+  /**
+   * Inicia análisis acústico asíncrono en background_jobs (HTTP 202 Accepted) con cola FIFO acotada.
    */
   public async enqueueAudioAnalysisJob(
     audioId: string,
@@ -654,6 +1073,7 @@ export class AudioTranscriptionService {
       throw new NotFoundError('Activo de audio', audioId);
     }
 
+    const receivingStage = mapWorkerProgressToFriendlyStage(2, 'receiving');
     const [job] = await this.db
       .insert(backgroundJobs)
       .values({
@@ -668,7 +1088,10 @@ export class AudioTranscriptionService {
           workflowState: 'ANALYSIS_QUEUED',
           audioAssetId: asset.id,
           songId: asset.songId,
+          title: options.titleOverride?.trim() || asset.title || asset.filename,
           checksumSha256: asset.checksumSha256,
+          friendlyStageCode: receivingStage.code,
+          friendlyStageLabel: receivingStage.label,
         },
       })
       .returning();
@@ -677,23 +1100,16 @@ export class AudioTranscriptionService {
       throw new ValidationError('No se pudo encolar el trabajo de análisis acústico.');
     }
 
-    // Ejecución desacoplada en segundo plano sin bloquear el hilo de respuesta HTTP
-    queueMicrotask(() => {
-      this.runPrecreatedJob(job.id, asset, user, options).catch(() => {});
-    });
-
-    return {
+    const controller = new AbortController();
+    activeAudioJobControllers.set(job.id, controller);
+    pendingAudioQueue.push({
       jobId: job.id,
-      status: job.status,
-      progress: job.progress,
-      workflowState: 'ANALYSIS_QUEUED',
-      proposalId: null,
-      audioAssetId: asset.id,
-      songId: asset.songId,
-      errorMessage: null,
-      createdAt: job.createdAt.toISOString(),
-      completedAt: null,
-    };
+      run: () => this.runPrecreatedJob(job.id, asset, user, { ...options, signal: controller.signal }),
+      onCancel: () => controller.abort(),
+    });
+    queueMicrotask(() => pumpAudioQueue());
+
+    return this.buildJobStatusDto(job, asset.title);
   }
 
   private async runPrecreatedJob(
@@ -703,17 +1119,25 @@ export class AudioTranscriptionService {
     options: AnalyzeAndTranscribeOptions
   ): Promise<void> {
     try {
+      if (options.signal?.aborted) {
+        return;
+      }
+      const analyzingStage = mapWorkerProgressToFriendlyStage(12, 'analyzing');
       await this.db
         .update(backgroundJobs)
         .set({
           status: 'PROCESSING',
-          progress: 10,
+          progress: 12,
           startedAt: new Date(),
           updatedAt: new Date(),
           errorDetails: {
             workflowState: 'ANALYSIS_RUNNING',
             audioAssetId: asset.id,
             songId: asset.songId,
+            title: options.titleOverride?.trim() || asset.title,
+            checksumSha256: asset.checksumSha256,
+            friendlyStageCode: analyzingStage.code,
+            friendlyStageLabel: analyzingStage.label,
           },
         })
         .where(eq(backgroundJobs.id, jobId));
@@ -722,6 +1146,27 @@ export class AudioTranscriptionService {
         ...options,
         existingJobId: jobId,
       });
+
+      const ambiguousCount = dto.harmonicEvidenceSummary?.ambiguousCount ?? 0;
+      const totalChords = dto.harmonicEvidenceSummary?.totalChords ?? 0;
+      const needsHumanReview =
+        dto.overallConfidence < 0.72 ||
+        dto.workflowState === 'REVIEW_REQUIRED' ||
+        ambiguousCount > Math.max(1, Math.floor(totalChords * 0.25)) ||
+        Boolean(dto.asrLyrics?.executed && !dto.verifiedLyrics);
+
+      let autoPreparedForStand = false;
+      if (options.autoPrepareStand !== false) {
+        autoPreparedForStand = await this.prepareDraftContainerForStand(
+          asset.songId,
+          dto,
+          asset,
+          user.id,
+          needsHumanReview
+        ).catch(() => false);
+      }
+
+      const readyStage = mapWorkerProgressToFriendlyStage(100, 'ready');
       await this.db
         .update(backgroundJobs)
         .set({
@@ -734,23 +1179,42 @@ export class AudioTranscriptionService {
             proposalId: dto.proposalId,
             audioAssetId: asset.id,
             songId: asset.songId,
+            title: dto.title,
+            checksumSha256: asset.checksumSha256,
+            detectedKey: dto.detectedKey,
+            detectedBpm: dto.detectedBpm,
+            detectedTimeSignature: dto.detectedTimeSignature,
+            overallConfidence: dto.overallConfidence,
+            needsHumanReview,
+            autoPreparedForStand,
+            friendlyStageCode: readyStage.code,
+            friendlyStageLabel: readyStage.label,
           },
         })
         .where(eq(backgroundJobs.id, jobId));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const aborted = Boolean(options.signal?.aborted);
+      const msg = aborted
+        ? 'Procesamiento cancelado por el usuario.'
+        : err instanceof Error
+          ? err.message
+          : String(err);
+      const errStage = mapWorkerProgressToFriendlyStage(100, aborted ? 'cancelled' : 'failed');
       await this.db
         .update(backgroundJobs)
         .set({
-          status: 'FAILED',
+          status: aborted ? 'CANCELLED' : 'FAILED',
           progress: 100,
-          errorCode: 'AUDIO_ANALYSIS_OR_TRANSCRIPTION_FAILED',
+          errorCode: aborted ? 'JOB_CANCELLED' : 'AUDIO_ANALYSIS_OR_TRANSCRIPTION_FAILED',
           completedAt: new Date(),
           updatedAt: new Date(),
           errorDetails: {
             workflowState: 'FAILED',
             audioAssetId: asset.id,
             songId: asset.songId,
+            title: options.titleOverride?.trim() || asset.title,
+            friendlyStageCode: errStage.code,
+            friendlyStageLabel: errStage.label,
             message: msg,
           },
         })
@@ -778,23 +1242,267 @@ export class AudioTranscriptionService {
       throw new ForbiddenError('No tiene autorización para consultar un trabajo de análisis iniciado por otro usuario.');
     }
 
+    return this.buildJobStatusDto(job);
+  }
+
+  public async listAudioJobs(user: AuthenticatedUser, limit = 25): Promise<AudioJobStatusDTO[]> {
+    const isPrivileged = ['WORSHIP_LEADER', 'ADMIN', 'SUPER_ADMIN'].includes(user.role ?? '');
+    const boundedLimit = Math.min(100, Math.max(1, limit));
+    const whereClause = isPrivileged
+      ? eq(backgroundJobs.jobType, 'AUDIO_TRANSCRIPTION')
+      : and(eq(backgroundJobs.jobType, 'AUDIO_TRANSCRIPTION'), eq(backgroundJobs.userId, user.id));
+
+    const rows = await this.db
+      .select()
+      .from(backgroundJobs)
+      .where(whereClause)
+      .orderBy(desc(backgroundJobs.createdAt))
+      .limit(boundedLimit);
+
+    return rows.map((row) => this.buildJobStatusDto(row));
+  }
+
+  public async retryAudioJob(jobId: string, user: AuthenticatedUser): Promise<AudioJobStatusDTO> {
+    const [job] = await this.db
+      .select()
+      .from(backgroundJobs)
+      .where(and(eq(backgroundJobs.id, jobId), eq(backgroundJobs.jobType, 'AUDIO_TRANSCRIPTION')))
+      .limit(1);
+    if (!job) {
+      throw new NotFoundError('Trabajo de análisis de audio', jobId);
+    }
+    const isPrivileged = ['WORSHIP_LEADER', 'ADMIN', 'SUPER_ADMIN'].includes(user.role ?? '');
+    if (!isPrivileged && job.userId !== user.id) {
+      throw new ForbiddenError('No tiene autorización para reintentar este trabajo.');
+    }
+    if (!['FAILED', 'CANCELLED'].includes(String(job.status))) {
+      throw new ValidationError('Solo se pueden reintentar trabajos fallidos o cancelados.');
+    }
     const details = (job.errorDetails as Record<string, unknown> | null) ?? {};
-    return {
-      jobId: job.id,
-      status: job.status,
-      progress: job.progress,
-      workflowState: (details['workflowState'] as AudioConversionWorkflowState) ?? 'ANALYSIS_RUNNING',
-      proposalId: typeof details['proposalId'] === 'string' ? details['proposalId'] : null,
-      audioAssetId: typeof details['audioAssetId'] === 'string' ? details['audioAssetId'] : (job.correlationId ?? null),
-      songId: typeof details['songId'] === 'string' ? details['songId'] : null,
-      errorMessage: typeof details['message'] === 'string' ? details['message'] : null,
-      createdAt: job.createdAt.toISOString(),
-      completedAt: job.completedAt ? job.completedAt.toISOString() : null,
-    };
+    const audioId =
+      typeof details['audioAssetId'] === 'string' ? details['audioAssetId'] : job.correlationId;
+    if (!audioId) {
+      throw new ValidationError('El trabajo original no conserva un activo de audio válido para reintento.');
+    }
+    return this.enqueueAudioAnalysisJob(audioId, user, {
+      titleOverride: typeof details['title'] === 'string' ? details['title'] : undefined,
+      autoPrepareStand: true,
+    });
+  }
+
+  public async cancelAudioJob(jobId: string, user: AuthenticatedUser): Promise<AudioJobStatusDTO> {
+    const [job] = await this.db
+      .select()
+      .from(backgroundJobs)
+      .where(and(eq(backgroundJobs.id, jobId), eq(backgroundJobs.jobType, 'AUDIO_TRANSCRIPTION')))
+      .limit(1);
+    if (!job) {
+      throw new NotFoundError('Trabajo de análisis de audio', jobId);
+    }
+    const isPrivileged = ['WORSHIP_LEADER', 'ADMIN', 'SUPER_ADMIN'].includes(user.role ?? '');
+    if (!isPrivileged && job.userId !== user.id) {
+      throw new ForbiddenError('No tiene autorización para cancelar un trabajo de otro usuario.');
+    }
+    if (!['PENDING', 'PROCESSING'].includes(String(job.status))) {
+      return this.buildJobStatusDto(job);
+    }
+
+    const qIdx = pendingAudioQueue.findIndex((item) => item.jobId === jobId);
+    if (qIdx >= 0) {
+      const [removed] = pendingAudioQueue.splice(qIdx, 1);
+      removed?.onCancel?.();
+    }
+    const ctrl = activeAudioJobControllers.get(jobId);
+    if (ctrl) {
+      ctrl.abort();
+      activeAudioJobControllers.delete(jobId);
+    }
+
+    const cancelStage = mapWorkerProgressToFriendlyStage(job.progress, 'cancelled');
+    const prevDetails = (job.errorDetails as Record<string, unknown> | null) ?? {};
+    const [updated] = await this.db
+      .update(backgroundJobs)
+      .set({
+        status: 'CANCELLED',
+        completedAt: new Date(),
+        updatedAt: new Date(),
+        errorCode: 'JOB_CANCELLED',
+        errorDetails: {
+          ...prevDetails,
+          workflowState: 'FAILED',
+          friendlyStageCode: cancelStage.code,
+          friendlyStageLabel: cancelStage.label,
+          message: cancelStage.label,
+        },
+      })
+      .where(eq(backgroundJobs.id, jobId))
+      .returning();
+
+    return this.buildJobStatusDto(updated ?? job);
   }
 
   /**
-   * Lista todos los borradores musicales derivados de un activo de audio específico.
+   * Lista la biblioteca amigable de canciones de la iglesia con formatos disponibles reales y estado humano.
+   */
+  public async getMusicLibrarySummary(
+    user: AuthenticatedUser,
+    options: { search?: string | undefined; statusFilter?: string | undefined; limit?: number | undefined } = {}
+  ): Promise<MusicLibraryItemDTO[]> {
+    const limit = Math.min(100, Math.max(1, options.limit ?? 50));
+    const searchTrimmed = options.search?.trim();
+    const isPrivileged = ['WORSHIP_LEADER', 'ADMIN', 'SUPER_ADMIN'].includes(user.role ?? '');
+
+    const songRows = searchTrimmed
+      ? await this.db
+          .select()
+          .from(songs)
+          .where(or(ilike(songs.title, `%${searchTrimmed}%`), ilike(songs.artist, `%${searchTrimmed}%`)))
+          .orderBy(desc(songs.updatedAt))
+          .limit(limit)
+      : await this.db.select().from(songs).orderBy(desc(songs.updatedAt)).limit(limit);
+
+    if (songRows.length === 0) return [];
+    const songIds = songRows.map((s) => s.id);
+    const versionIds = songRows.map((s) => s.currentVersionId).filter((v): v is string => Boolean(v));
+
+    const [assetRows, versionRows, proposalRows, jobRows] = await Promise.all([
+      this.db.select().from(audioAssets).where(inArray(audioAssets.songId, songIds)).orderBy(desc(audioAssets.createdAt)),
+      versionIds.length > 0 ? this.db.select().from(songVersions).where(inArray(songVersions.id, versionIds)) : Promise.resolve([]),
+      this.db.select().from(omrProposals).where(inArray(omrProposals.songId, songIds)).orderBy(desc(omrProposals.createdAt)),
+      this.db
+        .select()
+        .from(backgroundJobs)
+        .where(eq(backgroundJobs.jobType, 'AUDIO_TRANSCRIPTION'))
+        .orderBy(desc(backgroundJobs.createdAt))
+        .limit(80),
+    ]);
+
+    const versionById = new Map(versionRows.map((v) => [v.id, v]));
+    const latestAssetBySong = new Map<string, AudioAsset>();
+    for (const a of assetRows) {
+      if (!latestAssetBySong.has(a.songId)) latestAssetBySong.set(a.songId, a);
+    }
+    const latestProposalBySong = new Map<string, (typeof proposalRows)[number]>();
+    for (const p of proposalRows) {
+      const pSongId = p.songId ?? p.canonicalSongId;
+      if (pSongId && !latestProposalBySong.has(pSongId)) latestProposalBySong.set(pSongId, p);
+    }
+    const latestJobBySong = new Map<string, (typeof jobRows)[number]>();
+    for (const j of jobRows) {
+      const d = (j.errorDetails as Record<string, unknown> | null) ?? {};
+      const jSongId = typeof d['songId'] === 'string' ? d['songId'] : null;
+      if (jSongId && !latestJobBySong.has(jSongId)) latestJobBySong.set(jSongId, j);
+    }
+
+    const items: MusicLibraryItemDTO[] = [];
+    for (const s of songRows) {
+      const asset = latestAssetBySong.get(s.id) ?? null;
+      const version = s.currentVersionId ? versionById.get(s.currentVersionId) : undefined;
+      const proposal = latestProposalBySong.get(s.id) ?? null;
+      const job = latestJobBySong.get(s.id) ?? null;
+
+      // Visibilidad segura: canciones aprobadas son visibles para toda la iglesia; borradores sin aprobar solo para creador o liderazgo
+      if (s.status === 'DRAFT' && !isPrivileged) {
+        const ownsAssetOrProposal =
+          asset?.uploadedByUserId === user.id ||
+          proposal?.userId === user.id ||
+          job?.userId === user.id;
+        if (!ownsAssetOrProposal) continue;
+      }
+
+      const rawCanon = version?.canonicalPayload as CanonicalMusicPayloadJSON | undefined;
+      const meta = (rawCanon?.metadata ?? {}) as Record<string, unknown>;
+      const isVisualOnly = Boolean(meta['isVisualOnly']);
+
+      const formats = new Set<
+        'Partitura' | 'Cifrado con Letra' | 'Cifrado armónico' | 'Letra Sola' | 'Tablatura'
+      >();
+      if (version) {
+        const hasMeasureLyrics = Boolean(
+          rawCanon?.measures?.some((m) => Array.isArray(m.lyrics) && m.lyrics.length > 0)
+        );
+        const hasUnaligned =
+          typeof meta['unalignedLyrics'] === 'string'
+            ? (meta['unalignedLyrics'] as string).trim().length > 0
+            : Array.isArray(meta['unalignedLyrics']) && (meta['unalignedLyrics'] as unknown[]).length > 0;
+        const hasLyricsContent = hasMeasureLyrics || hasUnaligned;
+
+        if (version.totalNotes > 0) formats.add('Partitura');
+        if (version.totalChords > 0 && hasLyricsContent) {
+          formats.add('Cifrado con Letra');
+        } else if (version.totalChords > 0) {
+          formats.add('Cifrado armónico');
+        }
+        if (version.totalNotes > 0) formats.add('Tablatura');
+        if (hasLyricsContent) {
+          formats.add('Letra Sola');
+        }
+      }
+
+      const instruments: string[] = Array.isArray(rawCanon?.instrumentTracks)
+        ? rawCanon!.instrumentTracks.map((t) => t.name).filter((n) => Boolean(n))
+        : [];
+
+      let processingStatus: MusicLibraryItemDTO['processingStatus'] = 'DRAFT';
+      let friendlyStatusLabel = 'Lista para usar';
+      if (isVisualOnly) {
+        processingStatus = 'VISUAL_ONLY';
+        friendlyStatusLabel = 'Partitura visual (PDF / Imagen)';
+      } else if (job && (job.status === 'PENDING' || job.status === 'PROCESSING')) {
+        processingStatus = 'PROCESSING';
+        friendlyStatusLabel = 'Procesando audio';
+      } else if (job && job.status === 'FAILED' && (!version || version.totalMeasures === 0)) {
+        processingStatus = 'FAILED';
+        friendlyStatusLabel = 'Requiere reintento';
+      } else if (s.status === 'APPROVED') {
+        processingStatus = 'READY';
+        friendlyStatusLabel = 'Aprobada para el atril';
+      } else if (version && (version.totalMeasures > 0 || version.totalNotes > 0 || version.totalChords > 0)) {
+        const needsRev = Boolean(meta['needsHumanReview']) || (proposal?.overallConfidence ?? 1) < 0.72;
+        processingStatus = needsRev ? 'NEEDS_REVIEW' : 'READY';
+        friendlyStatusLabel = needsRev ? 'Lista (revisión sugerida)' : 'Lista para el atril';
+      } else if (asset) {
+        processingStatus = 'DRAFT';
+        friendlyStatusLabel = 'Grabación guardada';
+      }
+
+      let humanReviewStatus: MusicLibraryItemDTO['humanReviewStatus'] = 'NO_REVIEW_NEEDED';
+      if (s.status === 'APPROVED' || proposal?.reviewStatus === 'COMMITTED') {
+        humanReviewStatus = 'APPROVED';
+      } else if (proposal?.reviewStatus === 'REJECTED') {
+        humanReviewStatus = 'REJECTED';
+      } else if (proposal) {
+        humanReviewStatus = processingStatus === 'NEEDS_REVIEW' ? 'RECOMMENDED' : 'IN_REVIEW';
+      }
+
+      if (options.statusFilter && options.statusFilter !== 'ALL' && processingStatus !== options.statusFilter) {
+        continue;
+      }
+
+      items.push({
+        songId: s.id,
+        title: s.title,
+        artist: s.artist ?? null,
+        hasOriginalAudio: Boolean(asset),
+        audioAssetId: asset?.id ?? null,
+        processingStatus,
+        friendlyStatusLabel,
+        availableReadingFormats: [...formats],
+        availableInstruments: instruments,
+        lastUpdatedAt: s.updatedAt.toISOString(),
+        humanReviewStatus,
+        latestProposalId: proposal?.id ?? null,
+        latestJobId: job?.id ?? null,
+        detectedKey: s.defaultKey ?? proposal?.detectedKey ?? null,
+        detectedBpm: s.defaultBpm ?? proposal?.detectedBpm ?? null,
+      });
+    }
+
+    return items;
+  }
+
+  /**
+   * Lista todos los borradores musicales derivados de un activo de audio específico (usando índice 0022 y Anti-IDOR).
    */
   public async listDraftsByAudioAsset(
     audioId: string,
@@ -809,15 +1517,22 @@ export class AudioTranscriptionService {
       throw new NotFoundError('Activo de audio', audioId);
     }
 
+    const isPrivileged = ['WORSHIP_LEADER', 'ADMIN', 'SUPER_ADMIN'].includes(user.role ?? '');
+
     const rows = await this.db
       .select()
       .from(omrProposals)
-      .where(eq(omrProposals.sourceHash, asset.checksumSha256))
+      .where(or(eq(omrProposals.audioAssetId, audioId), eq(omrProposals.sourceHash, asset.checksumSha256)))
       .orderBy(desc(omrProposals.createdAt));
 
     const matching = rows.filter((r) => {
       const raw = r.rawPayload as Record<string, unknown> | null;
-      return raw?.['proposalType'] === 'AUDIO_TRANSCRIPTION_DRAFT' && raw?.['audioAssetId'] === audioId;
+      const matchesAsset =
+        raw?.['proposalType'] === 'AUDIO_TRANSCRIPTION_DRAFT' &&
+        (r.audioAssetId === audioId || raw?.['audioAssetId'] === audioId);
+      if (!matchesAsset) return false;
+      if (r.reviewStatus === 'COMMITTED' || isPrivileged) return true;
+      return r.userId === user.id || asset.uploadedByUserId === user.id;
     });
 
     const dtos: AudioDraftProposalDTO[] = [];
@@ -832,7 +1547,7 @@ export class AudioTranscriptionService {
    */
   public async listDraftsBySongId(
     songId: string,
-    _user: AuthenticatedUser
+    user: AuthenticatedUser
   ): Promise<AudioDraftProposalDTO[]> {
     const [song] = await this.db.select().from(songs).where(eq(songs.id, songId)).limit(1);
     if (!song) {
@@ -849,6 +1564,7 @@ export class AudioTranscriptionService {
       return [];
     }
 
+    const isPrivileged = ['WORSHIP_LEADER', 'ADMIN', 'SUPER_ADMIN'].includes(user.role ?? '');
     const assetMap = new Map<string, AudioAsset>(assets.map((a) => [a.id, a]));
     const assetIds = assets.map((a) => a.id);
     const assetHashes = [...new Set(assets.map((a) => a.checksumSha256).filter(Boolean))];
@@ -871,6 +1587,14 @@ export class AudioTranscriptionService {
       const matchedAsset = assetMap.get(aId);
       if (matchedAsset || raw?.['songId'] === songId) {
         const effectiveAsset = matchedAsset ?? assets[0]!;
+        if (
+          row.reviewStatus !== 'COMMITTED' &&
+          !isPrivileged &&
+          row.userId !== user.id &&
+          effectiveAsset.uploadedByUserId !== user.id
+        ) {
+          continue;
+        }
         dtos.push(await this.mapProposalRowToDto(row, effectiveAsset));
       }
     }
@@ -878,12 +1602,12 @@ export class AudioTranscriptionService {
   }
 
   /**
-   * Obtiene un borrador derivado de audio por su ID verificando que pertenezca al activo de audio indicado.
+   * Obtiene un borrador derivado de audio por su ID verificando pertenencia al activo y Anti-IDOR en borradores sin aprobar.
    */
   public async getDraftById(
     audioId: string,
     proposalId: string,
-    _user: AuthenticatedUser
+    user: AuthenticatedUser
   ): Promise<AudioDraftProposalDTO> {
     const [asset] = await this.db
       .select()
@@ -909,6 +1633,16 @@ export class AudioTranscriptionService {
       throw new ValidationError(
         `El borrador '${proposalId}' no pertenece al activo de audio '${audioId}'. Asociación cruzada rechazada.`
       );
+    }
+
+    const isPrivileged = ['WORSHIP_LEADER', 'ADMIN', 'SUPER_ADMIN'].includes(user.role ?? '');
+    if (
+      row.reviewStatus !== 'COMMITTED' &&
+      !isPrivileged &&
+      row.userId !== user.id &&
+      asset.uploadedByUserId !== user.id
+    ) {
+      throw new ForbiddenError('No tiene autorización para consultar o exportar un borrador no publicado de otro usuario.');
     }
 
     return await this.mapProposalRowToDto(row, asset);
@@ -1035,6 +1769,107 @@ export class AudioTranscriptionService {
       updatedChordPro = chordProExport.content as string;
     }
 
+    // Aplicar ediciones musicales directas de secciones y acordes por compás sin requerir edición cruda ChordPro
+    if (input.sections !== undefined || input.measureChords !== undefined) {
+      let editedMeasures = [...updatedCanonical.measures];
+      let editedSections = [...updatedCanonical.sections];
+
+      if (input.measureChords && input.measureChords.length > 0) {
+        fieldsModified.push('measureChords');
+        const chordEditsByMeasure = new Map(
+          input.measureChords.map((mc) => [mc.measureNumber, mc.chords])
+        );
+        editedMeasures = editedMeasures.map((m) => {
+          const newSyms = chordEditsByMeasure.get(m.number);
+          if (!newSyms) return m;
+          const mStart = m.startTick ?? (m.number - 1) * (CANONICAL_TPQN * 4);
+          const mDur = m.durationTicks ?? CANONICAL_TPQN * 4;
+          const cleanSyms = newSyms.map((s) => s.trim()).filter(Boolean);
+          const stepTicks = cleanSyms.length > 0 ? Math.max(CANONICAL_TPQN, Math.floor(mDur / cleanSyms.length)) : mDur;
+          const rebuiltChords: ChordEvent[] = [];
+          cleanSyms.forEach((sym, idx) => {
+            try {
+              const parsedChord = Chord.parse(sym);
+              rebuiltChords.push(
+                new ChordEvent({
+                  id: `chord_edit_${m.number}_${idx + 1}`,
+                  chord: parsedChord,
+                  startTick: mStart + idx * stepTicks,
+                  durationTicks: stepTicks,
+                  measureNumber: m.number,
+                  evidenceStatus: 'HUMAN_VERIFIED',
+                  confidence: 1.0,
+                })
+              );
+            } catch {
+              // Ignorar símbolo inválido individual sin corromper otros compases
+            }
+          });
+          return new Measure({
+            number: m.number,
+            timeSignature: m.timeSignature,
+            keySignature: m.keySignature,
+            startTick: m.startTick,
+            durationTicks: m.durationTicks,
+            voices: [...m.voices],
+            chords: rebuiltChords,
+            lyrics: [...m.lyrics],
+            repeatStart: m.repeatStart,
+            repeatEnd: m.repeatEnd,
+            repeatCount: m.repeatCount,
+            endingNumber: m.endingNumber,
+          });
+        });
+      }
+
+      if (input.sections && input.sections.length > 0) {
+        fieldsModified.push('sections');
+        const allowedSecTypes = new Set<SectionType>([
+          'INTRO',
+          'VERSE',
+          'PRE_CHORUS',
+          'CHORUS',
+          'BRIDGE',
+          'INSTRUMENTAL',
+          'INTERLUDE',
+          'TAG',
+          'OUTRO',
+          'CUSTOM',
+        ]);
+        editedSections = input.sections.map((s, idx) => {
+          const upper = s.type.trim().toUpperCase() as SectionType;
+          const secType: SectionType = allowedSecTypes.has(upper) ? upper : 'CUSTOM';
+          const startMeasure = Math.max(1, Math.trunc(s.startMeasure));
+          const measureCount = Math.max(1, Math.trunc(s.measureCount));
+          const firstM = editedMeasures.find((m) => m.number === startMeasure);
+          const mDur = firstM?.durationTicks ?? CANONICAL_TPQN * 4;
+          return new Section({
+            id: `sec_edit_${idx + 1}`,
+            type: secType,
+            label: s.label.trim() || `Sección ${idx + 1}`,
+            startMeasure,
+            measureCount,
+            startTick: firstM?.startTick ?? (startMeasure - 1) * mDur,
+            durationTicks: measureCount * mDur,
+          });
+        });
+      }
+
+      updatedCanonical = new CanonicalMusicPayload({
+        version: updatedCanonical.version,
+        title: newTitle,
+        timeline: updatedCanonical.timeline,
+        sections: editedSections,
+        measures: editedMeasures,
+        instrumentTracks: [...updatedCanonical.instrumentTracks],
+        metadata: updatedCanonical.metadata,
+      });
+      if (input.proposedChordPro === undefined) {
+        const refreshedCho = CanonicalToChordProSerializer.serialize(updatedCanonical);
+        updatedChordPro = refreshedCho.content as string;
+      }
+    }
+
     const updatedTargets = this.generateTargetArtifacts(
       updatedCanonical,
       currentDto.analysisSummary,
@@ -1132,7 +1967,9 @@ export class AudioTranscriptionService {
       })
       .catch(() => {});
 
-    return await this.getDraftById(audioId, proposalId, user);
+    const updatedDto = await this.getDraftById(audioId, proposalId, user);
+    await this.prepareDraftContainerForStand(asset.songId, updatedDto, asset, user.id, false).catch(() => {});
+    return updatedDto;
   }
 
   /**

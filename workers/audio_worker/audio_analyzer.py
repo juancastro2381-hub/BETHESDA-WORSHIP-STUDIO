@@ -19,6 +19,7 @@ Required 10 sequential stages:
 from __future__ import annotations
 
 import math
+import os
 import subprocess
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -1906,11 +1907,12 @@ def analyze_audio_file(
         # Optional strictly local faster-whisper vocal ASR when explicitly enabled
         vocals_stem = sep_outcome.stems.get("vocals")
         if enable_lyrics_asr and vocals_stem is not None:
+            local_only_flag = os.environ.get("AUDIO_WORKER_LOCAL_ONLY", "").strip() == "1"
             asr_res = transcribe_vocal_stem(
                 y_vocals_22050=vocals_stem.audio_22050,
                 sr=ANALYSIS_SAMPLE_RATE,
                 language_hint=language_hint,
-                local_only=False,
+                local_only=local_only_flag,
             )
             asr_outcome_dict = asdict(asr_res)
             asr_outcome_dict["source"] = "AI_ASR_DRAFT"

@@ -93,11 +93,11 @@ export const SUPPORTED_FORMAT_REGISTRY: readonly SupportedFormatDescriptor[] = O
   {
     id: 'AUDIO',
     category: 'AUDIO',
-    extensions: ['.mp3', '.wav', '.m4a', '.flac'],
-    mimeTypes: ['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/mp4', 'audio/m4a', 'audio/flac'],
+    extensions: ['.mp3', '.wav', '.m4a', '.flac', '.ogg'],
+    mimeTypes: ['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/mp4', 'audio/m4a', 'audio/flac', 'audio/ogg', 'application/ogg'],
     maxBytes: MAX_AUDIO_FILE_SIZE_BYTES,
     isBinary: true,
-    description: 'Grabaciones de audio para transcripción asistida (.mp3, .wav, .m4a, .flac)',
+    description: 'Grabaciones de audio para transcripción asistida (.mp3, .wav, .m4a, .flac, .ogg)',
   },
 ]);
 
@@ -131,7 +131,8 @@ export class IngestionValidator {
       lower.endsWith('.mp3') ||
       lower.endsWith('.wav') ||
       lower.endsWith('.m4a') ||
-      lower.endsWith('.flac')
+      lower.endsWith('.flac') ||
+      lower.endsWith('.ogg')
     );
   }
 
@@ -374,15 +375,26 @@ export class IngestionValidator {
       return { valid: true, format: 'IMAGE' };
     }
 
-    if (audioSig.valid) {
+    if (audioSig.valid || lower.endsWith('.ogg') || lower.endsWith('.mp3') || lower.endsWith('.wav') || lower.endsWith('.m4a') || lower.endsWith('.flac')) {
+      if (audioSig.valid) {
+        return {
+          valid: false,
+          diagnostic: {
+            code: 'AUDIO_REQUIRES_CONVERSION_CENTER',
+            severity: 'ERROR',
+            message:
+              'Los archivos de audio (MP3, WAV, M4A, FLAC, OGG) deben procesarse desde el Centro de Conversión Musical para su preservación y transcripción asistida.',
+            context: { filename, audioFormat: audioSig.format },
+          },
+        };
+      }
       return {
         valid: false,
         diagnostic: {
-          code: 'AUDIO_REQUIRES_CONVERSION_CENTER',
+          code: 'INVALID_SOURCE',
           severity: 'ERROR',
-          message:
-            'Los archivos de audio (MP3, WAV, M4A, FLAC) deben procesarse desde el Centro de Conversión Musical para su preservación y transcripción asistida.',
-          context: { filename, audioFormat: audioSig.format },
+          message: audioSig.reason ?? `El archivo de audio "${filename ?? 'audio'}" no contiene una firma binaria válida.`,
+          context: { filename },
         },
       };
     }

@@ -9342,3 +9342,328 @@ body {
     width: 100%;
   }
 }
+
+
+/* ============================================================================
+ * MASTER PLATFORM — INTUITIVE SPANISH CONVERSION CENTER, LIBRARY & REVIEW UX
+ * ============================================================================ */
+
+.friendly-church-ux {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.conversion-hero-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.conversion-hero-title {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 700;
+}
+
+.conversion-hero-subtitle {
+  margin: 0.35rem 0 0;
+  opacity: 0.85;
+  font-size: 1rem;
+}
+
+.conversion-mode-tabs {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.tab-pill {
+  padding: 0.55rem 1rem;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.tab-pill.active {
+  background: #2563eb;
+  color: #ffffff;
+  border-color: #2563eb;
+}
+
+.friendly-upload-dropzone {
+  border: 2px dashed rgba(59, 130, 246, 0.55);
+  border-radius: 16px;
+  padding: 2.5rem 1.5rem;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+  background: rgba(37, 99, 235, 0.04);
+}
+
+.friendly-upload-dropzone.dragging,
+.friendly-upload-dropzone:hover {
+  border-color: #3b82f6;
+  background: rgba(37, 99, 235, 0.1);
+}
+
+.upload-dropzone-icon {
+  font-size: 2.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.upload-dropzone-title {
+  margin: 0 0 0.5rem;
+  font-size: 1.15rem;
+}
+
+.upload-dropzone-formats {
+  margin: 0 auto 0.9rem;
+  max-width: 720px;
+  font-size: 0.9rem;
+  opacity: 0.8;
+}
+
+.upload-optional-lyrics-toggle {
+  display: inline-block;
+  margin-top: 0.5rem;
+  font-size: 0.9rem;
+}
+
+.friendly-progress-card,
+.conversion-ready-summary,
+.friendly-info-card,
+.library-song-card,
+.musical-review-panel {
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 14px;
+  padding: 1.25rem;
+  background: rgba(15, 23, 42, 0.03);
+}
+
+.progress-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.progress-friendly-label {
+  margin: 0.25rem 0 0;
+  font-weight: 600;
+  color: #2563eb;
+}
+
+.progress-percent-pill {
+  padding: 0.3rem 0.75rem;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.15);
+  font-weight: 700;
+}
+
+.friendly-steps-track {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+}
+
+.friendly-step-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 10px;
+  font-size: 0.85rem;
+  opacity: 0.55;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.friendly-step-item.active,
+.friendly-step-item.done {
+  opacity: 1;
+  border-color: rgba(37, 99, 235, 0.5);
+  background: rgba(37, 99, 235, 0.08);
+}
+
+.step-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  background: rgba(37, 99, 235, 0.2);
+}
+
+.ready-musical-facts,
+.ready-formats-availability,
+.ready-primary-actions,
+.library-toolbar,
+.library-card-actions,
+.review-actions-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.ready-musical-facts {
+  margin-bottom: 0.85rem;
+}
+
+.ready-formats-availability {
+  margin: 0.75rem 0 1rem;
+}
+
+.format-unavailable-note {
+  font-size: 0.85rem;
+  opacity: 0.75;
+}
+
+.btn-primary-action,
+.btn-approve-action {
+  padding: 0.65rem 1.2rem;
+  border-radius: 10px;
+  border: none;
+  background: #2563eb;
+  color: #ffffff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-approve-action {
+  background: #15803d;
+}
+
+.btn-secondary-action,
+.btn-download-chip {
+  padding: 0.55rem 0.95rem;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.library-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.library-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-bottom: 0.65rem;
+}
+
+.library-song-title {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.library-status-badge {
+  font-size: 0.78rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.14);
+  font-weight: 600;
+}
+
+.library-card-meta,
+.library-card-tags {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-size: 0.88rem;
+  margin-bottom: 0.85rem;
+}
+
+.library-tag-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.library-pill {
+  font-size: 0.78rem;
+  padding: 0.18rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+
+.library-search-input {
+  min-width: 240px;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: transparent;
+  color: inherit;
+}
+
+.review-grid-basic,
+.review-sections-grid,
+.review-chords-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 0.8rem;
+  margin-bottom: 1rem;
+}
+
+.review-musical-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.review-musical-form input,
+.review-musical-form select,
+.review-musical-form textarea {
+  padding: 0.5rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.measure-chord-box.is-ambiguous {
+  border: 1px solid #f59e0b;
+  border-radius: 8px;
+  padding: 0.4rem;
+}
+
+.friendly-error-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.9rem 1.1rem;
+  border-radius: 12px;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.admin-technical-panel {
+  margin-top: 1rem;
+  opacity: 0.85;
+}

@@ -51,6 +51,7 @@ if str(_HERE) not in sys.path:
 
 from audio_inspector import inspect_and_verify_audio_file, outcome_to_dict
 from audio_analyzer import analyze_audio_file, analysis_outcome_to_dict
+from stem_separator import get_cached_demucs_model_count
 
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _DISALLOWED_URI_PREFIX_RE = re.compile(
@@ -73,7 +74,7 @@ def _validate_local_path_string(raw_path: str, field_name: str) -> Path:
 class WorkerRequest(BaseModel):
     contractVersion: Literal["1.0"]
     jobId: str = Field(min_length=1, max_length=128)
-    command: Literal["PING", "INSPECT_AND_VERIFY_AUDIO", "ANALYZE_AUDIO"]
+    command: Literal["PING", "INSPECT_AND_VERIFY_AUDIO", "ANALYZE_AUDIO", "SHUTDOWN"]
     sourcePath: Optional[str] = None
     expectedSha256: Optional[str] = None
     derivativeWavPath: Optional[str] = None
@@ -88,7 +89,7 @@ def _emit(payload: dict) -> None:
     sys.stdout.flush()
 
 
-def handle_request_json(raw_json: str) -> int:
+def handle_request_json(raw_json: str, daemon_mode: bool = False) -> int:
     job_id = "unknown"
     try:
         raw_obj = json.loads(raw_json)
@@ -104,6 +105,21 @@ def handle_request_json(raw_json: str) -> int:
         })
         return 2
 
+    if req.command == "SHUTDOWN":
+        _emit({
+            "type": "RESULT",
+            "contractVersion": "1.0",
+            "jobId": req.jobId,
+            "data": {
+                "status": "SHUTDOWN",
+                "workerVersion": "0.1.0",
+                "pythonVersion": platform.python_version(),
+                "daemonMode": daemon_mode,
+                "modelsCached": get_cached_demucs_model_count(),
+            },
+        })
+        return -1
+
     if req.command == "PING":
         _emit({
             "type": "RESULT",
@@ -113,6 +129,8 @@ def handle_request_json(raw_json: str) -> int:
                 "status": "READY",
                 "workerVersion": "0.1.0",
                 "pythonVersion": platform.python_version(),
+                "daemonMode": daemon_mode,
+                "modelsCached": get_cached_demucs_model_count(),
             },
         })
         return 0
@@ -243,10 +261,22 @@ def handle_request_json(raw_json: str) -> int:
 
 
 def main() -> int:
+    if "--daemon" in sys.argv[1:]:
+        while True:
+            line = sys.stdin.readline()
+            if not line:
+                return 0
+            trimmed = line.strip()
+            if not trimmed:
+                continue
+            rc = handle_request_json(trimmed, daemon_mode=True)
+            if rc == -1:
+                return 0
     line = sys.stdin.readline()
     if not line:
         return 0
-    return handle_request_json(line)
+    rc = handle_request_json(line, daemon_mode=False)
+    return 0 if rc == -1 else rc
 
 
 if __name__ == "__main__":

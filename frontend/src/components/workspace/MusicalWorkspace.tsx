@@ -111,6 +111,7 @@ export const MusicalWorkspace: React.FC<MusicalWorkspaceProps> = ({
   const [isHighContrast, setIsHighContrast] = useState<boolean>(false);
   const [zoomPercent, setZoomPercent] = useState<number>(DEFAULT_STAND_ZOOM);
   const [standFormatWarning, setStandFormatWarning] = useState<string | null>(null);
+  const [standLoadError, setStandLoadError] = useState<string | null>(null);
 
   // Cargar preferencias del usuario al autenticarse en línea y aplicarlas por defecto
   useEffect(() => {
@@ -447,12 +448,16 @@ export const MusicalWorkspace: React.FC<MusicalWorkspaceProps> = ({
           ? 'Tablatura'
           : 'Letra Sola';
 
-  // Cargar una canción persistida específica en el Atril Digital (resolviendo la discrepancia de asociación de WS-AUDIO)
+  // Cargar una canción persistida específica en el Atril Digital (sin caché obsoleta y validando formato legible)
   const handleOpenPersistedSongInStand = useCallback(
     async (songId: string, options?: { audioId?: string; versionId?: string }) => {
       setSongLoading(true);
       setStandFormatWarning(null);
+      setStandLoadError(null);
       try {
+        // Evitar contenido obsoleto tras edición humana o aprobación reciente
+        songCacheRef.current.delete(songId);
+
         const [songRes, versionsList] = await Promise.all([
           client.getSong(songId),
           client.listSongVersions(songId).catch(() => [] as BackendVersionItem[]),
@@ -478,6 +483,22 @@ export const MusicalWorkspace: React.FC<MusicalWorkspaceProps> = ({
           versionNumber: targetVersion.versionNumber,
         });
 
+        // Asegurar un formato legible válido para el instrumento activo sin caer en vista en blanco
+        const formatOrder: FrontendReadingFormat[] = [
+          activeReadingFormat,
+          'SCORE',
+          'CHORD_SHEET',
+          'TAB',
+          'LYRICS',
+        ];
+        for (const candidateFmt of formatOrder) {
+          const check = resolveReadingFormatForSong(candidateFmt, canonical, instrumentProfile);
+          if (check.isAvailable && check.primary !== null) {
+            setReadingFormat(check.primary, check.secondary);
+            break;
+          }
+        }
+
         if (setlistExecution.loadedSetlist) {
           setlistExecution.notifyOffSetlistSongSelected(songRes.song.title);
         }
@@ -486,11 +507,14 @@ export const MusicalWorkspace: React.FC<MusicalWorkspaceProps> = ({
         setShowUploader(false);
       } catch (err) {
         console.error('Error al abrir la canción asociada en el Atril Digital:', err);
+        setStandLoadError(
+          'No pudimos abrir el material musical preparado en el atril. Tu canción original sigue a salvo; intenta abrirla nuevamente o vuelve al convertidor.'
+        );
       } finally {
         setSongLoading(false);
       }
     },
-    [client, selectPersistedSong, setlistExecution]
+    [client, selectPersistedSong, setlistExecution, activeReadingFormat, instrumentProfile, setReadingFormat]
   );
 
   // Conmutar entre versiones históricas o aprobadas de la canción activa en el Atril Digital
@@ -861,6 +885,33 @@ export const MusicalWorkspace: React.FC<MusicalWorkspaceProps> = ({
               } as React.CSSProperties
             }
           >
+            {standLoadError && (
+              <div className="stand-load-error-banner" role="alert">
+                <strong>No pudimos cargar el material de lectura</strong>
+                <p>{standLoadError}</p>
+                <div className="stand-load-error-actions">
+                  {persistedMeta?.songId && (
+                    <button
+                      type="button"
+                      className="btn-secondary-action"
+                      onClick={() => void handleOpenPersistedSongInStand(persistedMeta.songId)}
+                    >
+                      Reintentar apertura
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-primary-action"
+                    onClick={() => {
+                      setStandLoadError(null);
+                      setShowConversionCenter(true);
+                    }}
+                  >
+                    Volver a Convertir Canción
+                  </button>
+                </div>
+              </div>
+            )}
             {songLoading ? (
               <div className="workspace-loading-state" role="status">
                 <span className="auth-spinner" aria-hidden="true" />

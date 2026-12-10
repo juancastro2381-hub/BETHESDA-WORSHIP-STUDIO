@@ -21,6 +21,7 @@ import { ROLE_PERMISSIONS, type Permission, type UserRole } from '../../../domai
 import { globalStreamTicketService } from '../../../application/stream-ticket-service.ts';
 import { globalPythonAudioWorkerBridge } from '../../../infrastructure/python-worker/python-audio-worker-bridge.ts';
 import { AudioTranscriptionService } from '../../../application/audio-transcription-service.ts';
+import { AuthorizedLinkIngestionService } from '../../../application/authorized-link-ingestion-service.ts';
 import {
   CanonicalMusicPayload,
   Timeline,
@@ -387,6 +388,20 @@ const CreateAudioDraftSongBodySchema = z.object({
   artist: z.string().max(255).optional(),
 });
 
+const YouTubeLinkBodySchema = z.object({
+  url: z.string().min(1).max(1024),
+  songId: z.string().uuid().optional(),
+  title: z.string().min(1).max(255).optional(),
+  associateWithSong: z.boolean().optional(),
+});
+
+const DirectAudioUrlBodySchema = z.object({
+  url: z.string().min(1).max(1024),
+  songId: z.string().uuid().optional(),
+  title: z.string().min(1).max(255).optional(),
+  idempotencyKey: z.string().min(1).max(128).optional(),
+});
+
 const ReconcileRecoveryBodySchema = z
   .object({
     purgeOrphanFiles: z.boolean().optional().default(false),
@@ -417,6 +432,8 @@ export const globalAudioTranscriptionService = new AudioTranscriptionService(
   new DrizzleSongRepository(),
   globalAudioService
 );
+
+export const globalAuthorizedLinkIngestionService = new AuthorizedLinkIngestionService();
 
 export const audioRoutes: FastifyPluginAsync = async (fastify) => {
   const tokenService = new JwtTokenService(env.JWT_SECRET, env.JWT_ACCESS_EXPIRES_IN);
@@ -1116,7 +1133,7 @@ export const audioRoutes: FastifyPluginAsync = async (fastify) => {
     '/audio/auto-convert',
     {
       bodyLimit: AUDIO_UPLOAD_HTTP_BODY_LIMIT,
-      preHandler: [authGuard.requirePermission('songs:create', true)],
+      preHandler: [authGuard.requirePermission('songs:update_draft', true)],
     },
     async (request, reply) => {
       const normalized = normalizeAudioUploadPayload(request);
@@ -1180,7 +1197,7 @@ export const audioRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post(
     '/audio/jobs/:jobId/retry',
     {
-      preHandler: [authGuard.requirePermission('songs:create', true)],
+      preHandler: [authGuard.requirePermission('songs:update_draft', true)],
     },
     async (request, reply) => {
       const { jobId } = AudioJobIdParamSchema.parse(request.params);
@@ -1260,6 +1277,93 @@ export const audioRoutes: FastifyPluginAsync = async (fastify) => {
           daemonAlive: status.daemonAlive,
           daemonBusy: status.daemonBusy,
         },
+      });
+    }
+  );
+
+  // =========================================================================
+  // GATE 8 — AUTHORIZED LINK INGESTION & SUPER_ADMIN DIAGNOSTICS
+  // =========================================================================
+
+  // 21. POST /api/v1/audio/links/youtube - Validación y referencia conforme de YouTube (sin descarga de medios)
+  fastify.post(
+    '/audio/links/youtube',
+    {
+      preHandler: [authGuard.requirePermission('songs:update_draft', true)],
+    },
+    async (request, reply) => {
+      const body = YouTubeLinkBodySchema.parse(request.body ?? {});
+      const user = request.user!;
+      const result = await globalAuthorizedLinkIngestionService.validateAndRegisterYouTubeReference(
+        body,
+        {
+          id: user.sub,
+          role: user.role,
+          email: user.email,
+        }
+      );
+
+      await auditService.log({
+        eventType: 'YOUTUBE_REFERENCE_REGISTERED',
+        userId: user.sub,
+        resource: result.songId ?? result.videoId,
+        metadata: {
+          videoId: result.videoId,
+          complianceMode: result.complianceMode,
+        },
+      });
+
+      return reply.status(200).send({
+        data: result,
+      });
+    }
+  );
+
+  // 22. POST /api/v1/audio/links/direct-audio - Ingesta HTTPS directa autorizada con protección SSRF y validación binaria
+  fastify.post(
+    '/audio/links/direct-audio',
+    {
+      preHandler: [authGuard.requirePermission('songs:update_draft', true)],
+    },
+    async (request, reply) => {
+      const body = DirectAudioUrlBodySchema.parse(request.body ?? {});
+      const user = request.user!;
+      const started = await globalAuthorizedLinkIngestionService.ingestAuthorizedDirectAudioUrl(
+        body,
+        {
+          id: user.sub,
+          role: user.role,
+          email: user.email,
+        },
+        globalAudioTranscriptionService
+      );
+
+      return reply.status(started.deduplicated ? 200 : 202).send({
+        data: started,
+      });
+    }
+  );
+
+  // 23. GET /api/v1/audio/diagnostics - Diagnósticos técnicos protegidos estrictamente para SUPER_ADMIN
+  fastify.get(
+    '/audio/diagnostics',
+    {
+      preHandler: [authGuard.requirePermission('audit:read', true)],
+    },
+    async (request, reply) => {
+      const user = request.user!;
+      if (user.role !== 'SUPER_ADMIN') {
+        throw new ForbiddenError(
+          'Solo el rol SUPER_ADMIN puede consultar los diagnósticos técnicos internos del sistema.'
+        );
+      }
+      const data = await globalAudioTranscriptionService.getSuperAdminDiagnostics({
+        id: user.sub,
+        role: user.role,
+        email: user.email,
+      });
+      return reply.status(200).send({
+        data,
       });
     }
   );

@@ -14,7 +14,7 @@ import { DrizzleAuditLogRepository } from './repositories/audit-repository.ts';
 import { AuditService } from './application/audit-service.ts';
 import { ConversionWorker } from './application/conversion-worker.ts';
 import { stopConversionQueue } from './infrastructure/queue/conversion-queue.ts';
-import { globalAudioService } from './interfaces/http/routes/audio.routes.ts';
+import { globalAudioService, globalAudioTranscriptionService } from './interfaces/http/routes/audio.routes.ts';
 
 async function start() {
   try {
@@ -58,6 +58,12 @@ async function start() {
     console.log(
       `🛡️ Recuperación durable de audio al arranque: estado=${audioRecoveryStatus.status}, rehidratación=${audioRecoveryStatus.rehydrationSucceeded}, purgaAuto=${env.AUDIO_STARTUP_PURGE_CONFIRMED_ORPHANS}`
     );
+    const interruptedRecovery = await globalAudioTranscriptionService.recoverInterruptedAudioJobs();
+    if (interruptedRecovery.recoveredCount > 0) {
+      console.log(
+        `♻️ Trabajos de conversión interrumpidos marcados para reintento seguro: ${interruptedRecovery.recoveredCount}`
+      );
+    }
 
     const address = await app.listen({ port: env.PORT, host: env.HOST });
     console.log(`\n🎵 Bethesda Worship Studio API escuchando en: ${address}`);

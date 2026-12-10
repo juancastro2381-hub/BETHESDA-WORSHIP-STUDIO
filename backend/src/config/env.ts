@@ -122,6 +122,9 @@ const envSchema = z
     // GATE 5 Track A (A6 & A8): Control explícito de Swagger y migraciones en producción
     SWAGGER_ENABLED: parseEnvBoolean(false),
     AUTO_RUN_MIGRATIONS: parseEnvBoolean(false),
+
+    // GATE 8: Lista blanca opcional de dominios HTTPS autorizados para ingesta directa de audio
+    AUTHORIZED_AUDIO_URL_ALLOWLIST: z.string().optional(),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'test' && !data.TEST_DATABASE_URL) {

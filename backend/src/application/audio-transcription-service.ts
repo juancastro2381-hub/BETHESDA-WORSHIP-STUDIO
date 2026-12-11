@@ -13,6 +13,9 @@
  */
 
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { and, desc, eq, ilike, inArray, or } from 'drizzle-orm';
 import { db as defaultDb, type Database } from '../db/index.ts';
 import {
@@ -113,9 +116,16 @@ export interface BlockedFormatRecord {
   readonly reason: string;
 }
 
+export type FormatAvailabilityStatus =
+  | 'GENERATED'
+  | 'GENERATED_REQUIRES_REVIEW'
+  | 'PARTIALLY_GENERATED'
+  | 'NOT_GENERATABLE';
+
 export interface GeneratedTargetArtifact {
   readonly format: ApprovalTargetFormat;
   readonly status: 'DRAFT_READY' | 'REVIEW_REQUIRED' | 'NOT_GENERATABLE';
+  readonly availabilityStatus?: FormatAvailabilityStatus | undefined;
   readonly generatable: boolean;
   readonly confidence: number;
   readonly reason: string;
@@ -202,10 +212,10 @@ export const FRIENDLY_AUDIO_STAGES: ReadonlyArray<{
   readonly label: string;
 }> = [
   { code: 'RECEIVING', label: 'Recibiendo tu canción' },
-  { code: 'ANALYZING', label: 'Analizando la música' },
-  { code: 'IDENTIFYING', label: 'Identificando instrumentos y acordes' },
-  { code: 'PREPARING_FORMATS', label: 'Preparando partituras y cifrados' },
-  { code: 'ORGANIZING_STAND', label: 'Organizando el material para el atril' },
+  { code: 'ANALYZING', label: 'Preparando el material musical' },
+  { code: 'IDENTIFYING', label: 'Identificando acordes, ritmo e instrumentos' },
+  { code: 'PREPARING_FORMATS', label: 'Organizando los formatos musicales' },
+  { code: 'ORGANIZING_STAND', label: 'Preparando tu atril digital' },
   { code: 'READY', label: 'Tu material musical está listo' },
 ];
 
@@ -224,10 +234,10 @@ export function mapWorkerProgressToFriendlyStage(
     return { code: 'READY', label: 'Tu material musical está listo' };
   }
   if (progressPercent >= 89) {
-    return { code: 'ORGANIZING_STAND', label: 'Organizando el material para el atril' };
+    return { code: 'ORGANIZING_STAND', label: 'Preparando tu atril digital' };
   }
   if (progressPercent >= 73 || lower.includes('transcrib') || lower.includes('format') || lower.includes('musicxml')) {
-    return { code: 'PREPARING_FORMATS', label: 'Preparando partituras y cifrados' };
+    return { code: 'PREPARING_FORMATS', label: 'Organizando los formatos musicales' };
   }
   if (
     progressPercent >= 35 ||
@@ -237,12 +247,38 @@ export function mapWorkerProgressToFriendlyStage(
     lower.includes('basic pitch') ||
     lower.includes('percussion')
   ) {
-    return { code: 'IDENTIFYING', label: 'Identificando instrumentos y acordes' };
+    return { code: 'IDENTIFYING', label: 'Identificando acordes, ritmo e instrumentos' };
   }
   if (progressPercent >= 11) {
-    return { code: 'ANALYZING', label: 'Analizando la música' };
+    return { code: 'ANALYZING', label: 'Preparando el material musical' };
   }
   return { code: 'RECEIVING', label: 'Recibiendo tu canción' };
+}
+
+export interface SuperAdminAudioDiagnosticsDTO {
+  readonly worker: {
+    readonly ready: boolean;
+    readonly workerScriptExists: boolean;
+    readonly daemonAlive: boolean;
+    readonly daemonBusy: boolean;
+  };
+  readonly queue: {
+    readonly activeJobs: number;
+    readonly pendingJobs: number;
+    readonly maxConcurrentJobs: number;
+  };
+  readonly recentJobs: ReadonlyArray<{
+    readonly jobId: string;
+    readonly status: string;
+    readonly progress: number;
+    readonly errorCode: string | null;
+    readonly createdAt: string;
+    readonly completedAt: string | null;
+  }>;
+  readonly localModels: {
+    readonly basicPitchOnnxAvailable: boolean;
+    readonly demucsCacheAvailable: boolean;
+  };
 }
 
 export interface AnalyzeAndTranscribeOptions {
@@ -1406,7 +1442,8 @@ export class AudioTranscriptionService {
         const ownsAssetOrProposal =
           asset?.uploadedByUserId === user.id ||
           proposal?.userId === user.id ||
-          job?.userId === user.id;
+          job?.userId === user.id ||
+          s.createdByUserId === user.id;
         if (!ownsAssetOrProposal) continue;
       }
 
@@ -3070,6 +3107,12 @@ export class AudioTranscriptionService {
       chordProArtifact = {
         format: 'CHORD_PRO',
         status: conf >= 0.55 ? 'DRAFT_READY' : 'REVIEW_REQUIRED',
+        availabilityStatus:
+          verifiedLyrics.trim().length === 0 && allLyrics.length === 0
+            ? 'PARTIALLY_GENERATED'
+            : conf >= 0.55
+              ? 'GENERATED'
+              : 'GENERATED_REQUIRES_REVIEW',
         generatable: true,
         confidence: conf,
         reason: `Guion armónico ChordPro con ${allChords.length} eventos (${breakdownClause}) en ${payload.measures.length} compases.`,
@@ -3082,6 +3125,7 @@ export class AudioTranscriptionService {
       chordProArtifact = {
         format: 'CHORD_PRO',
         status: 'NOT_GENERATABLE',
+        availabilityStatus: 'NOT_GENERATABLE',
         generatable: false,
         confidence: 0,
         reason:
@@ -3117,6 +3161,13 @@ export class AudioTranscriptionService {
       musicXmlArtifact = {
         format: 'MUSIC_XML',
         status: isValidXml ? (allNotes.length > 0 && conf >= 0.65 ? 'DRAFT_READY' : 'REVIEW_REQUIRED') : 'NOT_GENERATABLE',
+        availabilityStatus: !isValidXml
+          ? 'NOT_GENERATABLE'
+          : allNotes.length === 0
+            ? 'PARTIALLY_GENERATED'
+            : conf >= 0.65
+              ? 'GENERATED'
+              : 'GENERATED_REQUIRES_REVIEW',
         generatable: isValidXml,
         confidence: conf,
         reason:
@@ -3132,6 +3183,7 @@ export class AudioTranscriptionService {
       musicXmlArtifact = {
         format: 'MUSIC_XML',
         status: 'NOT_GENERATABLE',
+        availabilityStatus: 'NOT_GENERATABLE',
         generatable: false,
         confidence: 0,
         reason: 'Sin eventos musicales ni evidencia armónica suficiente para construir MusicXML 4.0.',
@@ -3162,6 +3214,7 @@ export class AudioTranscriptionService {
         midiArtifact = {
           format: 'MIDI',
           status: conf >= 0.7 ? 'DRAFT_READY' : 'REVIEW_REQUIRED',
+          availabilityStatus: conf >= 0.7 ? 'GENERATED' : 'GENERATED_REQUIRES_REVIEW',
           generatable: true,
           confidence: conf,
           reason: `Secuencia MIDI SMF 1 verificada round-trip (${payload.instrumentTracks.length} pistas, ${allNotes.length} eventos de notas).`,
@@ -3174,6 +3227,7 @@ export class AudioTranscriptionService {
         midiArtifact = {
           format: 'MIDI',
           status: 'NOT_GENERATABLE',
+          availabilityStatus: 'NOT_GENERATABLE',
           generatable: false,
           confidence: 0,
           reason:
@@ -3189,6 +3243,7 @@ export class AudioTranscriptionService {
       midiArtifact = {
         format: 'MIDI',
         status: 'NOT_GENERATABLE',
+        availabilityStatus: 'NOT_GENERATABLE',
         generatable: false,
         confidence: 0,
         reason: repairLegacyUtf8Text(
@@ -3214,6 +3269,7 @@ export class AudioTranscriptionService {
       tabArtifact = {
         format: 'TABLATURE',
         status: conf >= 0.7 ? 'DRAFT_READY' : 'REVIEW_REQUIRED',
+        availabilityStatus: conf >= 0.7 ? 'GENERATED' : 'GENERATED_REQUIRES_REVIEW',
         generatable: true,
         confidence: conf,
         reason: `Tablatura ASCII para ${selectedInstrument === 'BASS' ? 'Bajo (4 cuerdas)' : 'Guitarra (6 cuerdas)'} calculada sobre ${allNotes.length} notas verificadas.`,
@@ -3233,6 +3289,7 @@ export class AudioTranscriptionService {
       tabArtifact = {
         format: 'TABLATURE',
         status: 'NOT_GENERATABLE',
+        availabilityStatus: 'NOT_GENERATABLE',
         generatable: false,
         confidence: 0,
         reason,
@@ -3252,6 +3309,7 @@ export class AudioTranscriptionService {
       lyricsArtifact = {
         format: 'LYRICS_ONLY',
         status: 'DRAFT_READY',
+        availabilityStatus: 'GENERATED',
         generatable: true,
         confidence: 1.0,
         reason: 'Texto lírico verificado e integrado al borrador musical.',
@@ -3264,6 +3322,7 @@ export class AudioTranscriptionService {
       lyricsArtifact = {
         format: 'LYRICS_ONLY',
         status: 'REVIEW_REQUIRED',
+        availabilityStatus: 'NOT_GENERATABLE',
         generatable: false,
         confidence: 0,
         reason:
@@ -3421,6 +3480,21 @@ export class AudioTranscriptionService {
       canonicalJson,
       repairedAnalysis
     );
+    for (const [k, t] of Object.entries(repairedTargets)) {
+      if (!t.availabilityStatus) {
+        const derivedAvailability: FormatAvailabilityStatus = !t.generatable
+          ? 'NOT_GENERATABLE'
+          : (k === 'MUSIC_XML' || k === 'CHORD_PRO') && harmonicEvidenceSummary.melodicNotesCount === 0
+            ? 'PARTIALLY_GENERATED'
+            : t.status === 'DRAFT_READY'
+              ? 'GENERATED'
+              : 'GENERATED_REQUIRES_REVIEW';
+        repairedTargets[k] = {
+          ...t,
+          availabilityStatus: derivedAvailability,
+        };
+      }
+    }
 
     return {
       proposalId: row.id,
@@ -3459,6 +3533,124 @@ export class AudioTranscriptionService {
       createdAt: row.createdAt.toISOString(),
       reviewedAt: row.reviewedAt ? row.reviewedAt.toISOString() : null,
       reviewedByUserId: row.reviewedByUserId ?? null,
+    };
+  }
+
+  /**
+   * Recupera trabajos de audio que quedaron en PENDING/PROCESSING tras un reinicio del servidor
+   * para que el músico pueda reintentarlos limpiamente sin perder el audio original.
+   */
+  public async recoverInterruptedAudioJobs(): Promise<{
+    readonly recoveredCount: number;
+    readonly jobIds: readonly string[];
+  }> {
+    const staleRows = await this.db
+      .select()
+      .from(backgroundJobs)
+      .where(
+        and(
+          eq(backgroundJobs.jobType, 'AUDIO_TRANSCRIPTION'),
+          inArray(backgroundJobs.status, ['PENDING', 'PROCESSING'])
+        )
+      );
+
+    const queuedSet = new Set(pendingAudioQueue.map((item) => item.jobId));
+    const recoveredIds: string[] = [];
+    const now = new Date();
+    const msg =
+      'El servidor se reinició mientras se procesaba tu canción. Puedes reintentar sin volver a subir el archivo.';
+
+    for (const row of staleRows) {
+      if (activeAudioJobControllers.has(row.id) || queuedSet.has(row.id)) {
+        continue;
+      }
+      const prevDetails = (row.errorDetails as Record<string, unknown> | null) ?? {};
+      await this.db
+        .update(backgroundJobs)
+        .set({
+          status: 'FAILED',
+          errorCode: 'WORKER_RESTART_INTERRUPTED',
+          completedAt: now,
+          updatedAt: now,
+          errorDetails: {
+            ...prevDetails,
+            workflowState: 'FAILED',
+            friendlyStageCode: 'FAILED',
+            friendlyStageLabel: 'Procesamiento interrumpido por reinicio del servicio',
+            message: msg,
+          },
+        })
+        .where(eq(backgroundJobs.id, row.id));
+      recoveredIds.push(row.id);
+    }
+
+    return {
+      recoveredCount: recoveredIds.length,
+      jobIds: recoveredIds,
+    };
+  }
+
+  /**
+   * Devuelve diagnósticos técnicos del subsistema de audio exclusivamente para SUPER_ADMIN.
+   */
+  public async getSuperAdminDiagnostics(user: AuthenticatedUser): Promise<SuperAdminAudioDiagnosticsDTO> {
+    if (user.role !== 'SUPER_ADMIN') {
+      throw new ForbiddenError(
+        'Solo el rol SUPER_ADMIN puede acceder a los diagnósticos técnicos internos del motor de audio.'
+      );
+    }
+
+    const health = this.pythonWorkerBridge.getWorkerHealth();
+    const recentRows = await this.db
+      .select()
+      .from(backgroundJobs)
+      .where(eq(backgroundJobs.jobType, 'AUDIO_TRANSCRIPTION'))
+      .orderBy(desc(backgroundJobs.createdAt))
+      .limit(15);
+
+    const modelPathCandidates = [
+      path.resolve(process.cwd(), 'workers/audio_worker/models/nmp.onnx'),
+      path.resolve(process.cwd(), '../workers/audio_worker/models/nmp.onnx'),
+    ];
+    const basicPitchOnnxAvailable = modelPathCandidates.some((p) => fs.existsSync(p));
+
+    const hfHubDir = path.join(os.homedir(), '.cache', 'huggingface', 'hub');
+    let demucsCacheAvailable = false;
+    try {
+      if (fs.existsSync(hfHubDir)) {
+        const entries = fs.readdirSync(hfHubDir);
+        demucsCacheAvailable = entries.some(
+          (name) => name.toLowerCase().startsWith('models--') && name.toLowerCase().includes('demucs')
+        );
+      }
+    } catch {
+      demucsCacheAvailable = false;
+    }
+
+    return {
+      worker: {
+        ready: health.ready,
+        workerScriptExists: health.workerScriptExists,
+        daemonAlive: health.daemonAlive,
+        daemonBusy: health.daemonBusy,
+      },
+      queue: {
+        activeJobs: activeAudioJobCount,
+        pendingJobs: pendingAudioQueue.length,
+        maxConcurrentJobs: MAX_CONCURRENT_AUDIO_JOBS,
+      },
+      recentJobs: recentRows.map((row) => ({
+        jobId: row.id,
+        status: String(row.status),
+        progress: row.progress,
+        errorCode: row.errorCode ?? null,
+        createdAt: row.createdAt.toISOString(),
+        completedAt: row.completedAt ? row.completedAt.toISOString() : null,
+      })),
+      localModels: {
+        basicPitchOnnxAvailable,
+        demucsCacheAvailable,
+      },
     };
   }
 }

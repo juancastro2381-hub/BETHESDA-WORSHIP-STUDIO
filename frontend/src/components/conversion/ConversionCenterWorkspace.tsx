@@ -1,15 +1,17 @@
 /**
  * @file ConversionCenterWorkspace.tsx
- * @description Centro de Conversión Musical intuitivo en español para músicos de iglesia.
- * Flujo automático en un paso: sube una grabación o partitura, sigue el progreso amigable,
- * consulta la biblioteca de la iglesia, realiza revisión musical opcional y abre en el Atril Digital.
+ * @description Centro de Conversión Musical intuitivo en español para músicos de iglesia (GATE 8).
+ * Permite subir un archivo musical o ingresar un enlace autorizado (YouTube como referencia visual
+ * o audio HTTPS directo), seguir progreso real en 6 etapas sin jerga técnica, consultar la
+ * biblioteca de la iglesia, ejecutar revisión musical (solo revisores) y abrir en el Atril Digital.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BethesdaApiClient,
   type AudioDraftProposalDTO,
   type AudioJobStatusDTO,
+  type AutoConvertAudioResultDTO,
   type MusicLibraryItemDTO,
 } from '../../core/api/api-client.ts';
 import { useAuth } from '../../core/auth/use-auth.ts';
@@ -22,18 +24,27 @@ import {
   type SourceCapabilitySummary,
 } from '../../core/conversion/index.ts';
 import { CanonicalMusicPayload, Timeline } from '../../core/canonical-model/index.ts';
-import { IngestionValidator } from '../../core/ingestion/validation.ts';
+import {
+  IngestionValidator,
+  SUPPORTED_FORMAT_REGISTRY,
+} from '../../core/ingestion/validation.ts';
 import { type WorkspaceDiagnostic } from '../../core/workspace/types.ts';
 import { DiagnosticPanel } from '../workspace/DiagnosticPanel.tsx';
+import { AuthorizedLinkInputPanel } from './AuthorizedLinkInputPanel.tsx';
+import { probeAudioFileDurationSeconds } from './file-metadata-helper.ts';
 import {
   FRIENDLY_AUDIO_STAGE_STEPS,
+  formatDurationSpanish,
+  formatFileSizeSpanish,
   formatFriendlyErrorMessage,
+  mapAvailabilityToSpanishBadge,
   mapJobToFriendlyStage,
   mapReadingFormatToSpanishLabel,
   mapUnavailabilityToFriendlyMessage,
 } from './friendly-status-mapper.ts';
 import { MusicalLibraryPanel } from './MusicalLibraryPanel.tsx';
 import { MusicalReviewPanel } from './MusicalReviewPanel.tsx';
+import { SuperAdminDiagnosticsPanel } from './SuperAdminDiagnosticsPanel.tsx';
 
 export interface ConversionCenterWorkspaceProps {
   readonly initialSongId?: string | undefined;
@@ -52,34 +63,24 @@ export interface ConversionCenterWorkspaceProps {
 
 const ACTIVE_AUDIO_JOB_STORAGE_KEY = 'bws_active_audio_conversion_job_id';
 
-const UNIVERSAL_ACCEPT_ATTR =
-  '.mp3,.wav,.m4a,.flac,.ogg,.mid,.midi,.musicxml,.xml,.chordpro,.pro,.crd,.cho,.tab,.ascii,.txt,.pdf,.png,.jpg,.jpeg,.webp,.tiff,.tif';
+const UNIVERSAL_ACCEPT_ATTR = SUPPORTED_FORMAT_REGISTRY.flatMap((entry) => entry.extensions).join(
+  ','
+);
 
 function isAudioExtension(filename: string): boolean {
   const lower = filename.toLowerCase().trim();
-  return (
-    lower.endsWith('.mp3') ||
-    lower.endsWith('.wav') ||
-    lower.endsWith('.m4a') ||
-    lower.endsWith('.flac') ||
-    lower.endsWith('.ogg') ||
-    lower.endsWith('.aac')
-  );
+  const audioEntry = SUPPORTED_FORMAT_REGISTRY.find((e) => e.category === 'AUDIO');
+  if (!audioEntry) return false;
+  return audioEntry.extensions.some((ext) => lower.endsWith(ext));
 }
 
 function isBinaryDocumentOrMidi(filename: string): boolean {
   const lower = filename.toLowerCase().trim();
   return (
-    lower.endsWith('.mid') ||
-    lower.endsWith('.midi') ||
-    lower.endsWith('.pdf') ||
-    lower.endsWith('.png') ||
-    lower.endsWith('.jpg') ||
-    lower.endsWith('.jpeg') ||
-    lower.endsWith('.webp') ||
-    lower.endsWith('.tiff') ||
-    lower.endsWith('.tif') ||
-    isAudioExtension(lower)
+    IngestionValidator.isBinaryFilename(lower) ||
+    SUPPORTED_FORMAT_REGISTRY.some(
+      (entry) => entry.isBinary && entry.extensions.some((ext) => lower.endsWith(ext))
+    )
   );
 }
 
@@ -96,28 +97,33 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
   const engineRef = useRef(new ConversionEngine());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const isAdmin =
-    typeof hasRole === 'function' && (hasRole('ADMIN') || hasRole('SUPER_ADMIN'));
-  const canApproveOfficial =
+  const isSuperAdmin = typeof hasRole === 'function' && hasRole('SUPER_ADMIN');
+  const isReviewer =
     typeof hasRole === 'function' &&
     (hasRole('WORSHIP_LEADER') || hasRole('ADMIN') || hasRole('SUPER_ADMIN'));
-  const canCreateOrConvertAudio = Boolean(
+  const canUploadOrLink = Boolean(
     user &&
       !isReadOnlyOffline &&
       typeof hasRole === 'function' &&
-      (hasRole('WORSHIP_LEADER') || hasRole('ADMIN') || hasRole('SUPER_ADMIN'))
+      (hasRole('MUSICIAN') || hasRole('WORSHIP_LEADER') || hasRole('ADMIN') || hasRole('SUPER_ADMIN'))
   );
 
-  const [activeTab, setActiveTab] = useState<'convert' | 'library' | 'review'>('convert');
+  const [activeTab, setActiveTab] = useState<'convert' | 'library' | 'review' | 'diagnostics'>(
+    'convert'
+  );
+  const [inputSourceMode, setInputSourceMode] = useState<'file' | 'link'>('file');
+  const [linkedSongId, setLinkedSongId] = useState<string | undefined>(initialSongId);
   const [isDragging, setIsDragging] = useState<boolean>(false);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+
+  // Archivo seleccionado pendiente de envío explícito (§3.2)
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [pendingFileDurationSec, setPendingFileDurationSec] = useState<number | null>(null);
   const [sourceSummary, setSourceSummary] = useState<SourceCapabilitySummary | null>(null);
 
   // Estado del flujo automático de audio persistente
   const [activeAudioJob, setActiveAudioJob] = useState<AudioJobStatusDTO | null>(null);
   const [completedDraft, setCompletedDraft] = useState<AudioDraftProposalDTO | null>(null);
   const [isSubmittingUpload, setIsSubmittingUpload] = useState<boolean>(false);
-  const [enableVocalLyricsAssist, setEnableVocalLyricsAssist] = useState<boolean>(false);
 
   // Estado para archivos estructurados / documentos visuales (MIDI, MusicXML, ChordPro, TAB, TXT, PDF)
   const [structuredExport, setStructuredExport] = useState<ConversionExportResult | null>(null);
@@ -129,6 +135,13 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
   const [isLoadingLibrary, setIsLoadingLibrary] = useState<boolean>(false);
   const [isSavingReview, setIsSavingReview] = useState<boolean>(false);
   const [reviewFeedback, setReviewFeedback] = useState<string | null>(null);
+
+  const supportedSummaryLabels = useMemo(() => {
+    const uniqueExts = Array.from(
+      new Set(SUPPORTED_FORMAT_REGISTRY.flatMap((entry) => entry.extensions))
+    ).map((ext) => ext.replace('.', '').toUpperCase());
+    return uniqueExts.join(' · ');
+  }, []);
 
   const saveActiveJobIdToSession = useCallback((jobId: string | null) => {
     try {
@@ -158,15 +171,15 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
 
   const loadCompletedDraftForJob = useCallback(
     async (job: AudioJobStatusDTO) => {
-      if (!job.audioAssetId || !job.proposalId) return;
+      if (!job.audioAssetId || !job.proposalId || !isReviewer) return;
       try {
         const draft = await client.getAudioDraft(job.audioAssetId, job.proposalId);
         setCompletedDraft(draft);
       } catch {
-        // Si el borrador no pudo cargarse, aún es posible abrir la canción preparada en el atril
+        // Si el usuario no es revisor o no se cargó el borrador, aún puede abrir el material en el atril
       }
     },
-    [client]
+    [client, isReviewer]
   );
 
   // Restaurar trabajo activo al volver a la página o refrescar navegador
@@ -203,7 +216,7 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
         if (ongoing) {
           saveActiveJobIdToSession(ongoing.jobId);
           setActiveAudioJob(ongoing);
-        } else if (initialSongId && target.songId === initialSongId) {
+        } else if (linkedSongId && target.songId === linkedSongId) {
           setActiveAudioJob(target);
           if (target.status === 'REVIEW_REQUIRED' || target.status === 'COMPLETED') {
             await loadCompletedDraftForJob(target);
@@ -220,7 +233,15 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
     return () => {
       cancelled = true;
     };
-  }, [client, user, isReadOnlyOffline, initialSongId, loadCompletedDraftForJob, refreshLibrary, saveActiveJobIdToSession]);
+  }, [
+    client,
+    user,
+    isReadOnlyOffline,
+    linkedSongId,
+    loadCompletedDraftForJob,
+    refreshLibrary,
+    saveActiveJobIdToSession,
+  ]);
 
   // Sondeo automático mientras hay un trabajo de audio activo en segundo plano
   useEffect(() => {
@@ -268,7 +289,7 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
   };
 
   const handleOpenLibraryItemReview = async (item: MusicLibraryItemDTO) => {
-    if (!item.audioAssetId || !item.latestProposalId) return;
+    if (!isReviewer || !item.audioAssetId || !item.latestProposalId) return;
     try {
       const draft = await client.getAudioDraft(item.audioAssetId, item.latestProposalId);
       setCompletedDraft(draft);
@@ -281,12 +302,34 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
     }
   };
 
-  const processSelectedFile = async (file: File) => {
-    setSelectedFile(file);
+  const handleFileChosen = async (file: File) => {
     setFriendlyError(null);
     setStructuredExport(null);
     setVisualNotice(null);
     setSourceSummary(null);
+    setPendingFile(file);
+    setPendingFileDurationSec(null);
+
+    if (isAudioExtension(file.name) || file.type.startsWith('audio/')) {
+      const dur = await probeAudioFileDurationSeconds(file).catch(() => null);
+      setPendingFileDurationSec(dur);
+    }
+  };
+
+  const clearPendingFile = () => {
+    setPendingFile(null);
+    setPendingFileDurationSec(null);
+    setFriendlyError(null);
+  };
+
+  const submitPendingFileForConversion = async () => {
+    if (!pendingFile || isSubmittingUpload) return;
+    const file = pendingFile;
+    setFriendlyError(null);
+    setStructuredExport(null);
+    setVisualNotice(null);
+    setSourceSummary(null);
+    setIsSubmittingUpload(true);
 
     try {
       const buffer = await file.arrayBuffer();
@@ -297,32 +340,37 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
         if (!audioCheck.valid) {
           setFriendlyError(
             formatFriendlyErrorMessage(
-              audioCheck.reason ?? 'El archivo de audio no tiene una firma binaria válida o está dañado.'
+              audioCheck.reason ??
+                'El archivo de audio no tiene una firma binaria válida o está dañado.'
             )
           );
           return;
         }
         if (!user) {
-          setFriendlyError('Inicia sesión para convertir tu grabación y guardarla en tu biblioteca musical.');
+          setFriendlyError(
+            'Inicia sesión para convertir tu grabación y guardarla en tu biblioteca musical.'
+          );
           return;
         }
         if (isReadOnlyOffline) {
-          setFriendlyError('Estás en modo sin conexión. Conéctate a la red para convertir un nuevo audio.');
+          setFriendlyError(
+            'Estás en modo sin conexión. Conéctate a la red para convertir un nuevo audio.'
+          );
           return;
         }
-        if (!canCreateOrConvertAudio) {
+        if (!canUploadOrLink) {
           setFriendlyError(
-            'Tu cuenta actual es de solo lectura. Pide a un director de alabanza o administrador que suba la grabación.'
+            'Tu cuenta actual es de solo lectura. Pide a un músico autorizado o director de alabanza que suba la grabación.'
           );
           return;
         }
 
-        // Flujo automático inmediato en 1 paso: subir, preservar, analizar y preparar el material
+        // Flujo automático completo sin pasos técnicos manuales
         setCompletedDraft(null);
-        setIsSubmittingUpload(true);
         const startedJob = await client.autoConvertAudioFile(file, {
-          ...(initialSongId ? { songId: initialSongId } : {}),
-          enableLyricsAsr: enableVocalLyricsAssist,
+          ...(linkedSongId ? { songId: linkedSongId } : {}),
+          ...(pendingFileDurationSec ? { durationSeconds: pendingFileDurationSec } : {}),
+          enableLyricsAsr: false,
           languageHint: 'es',
         });
         setActiveAudioJob(startedJob);
@@ -331,7 +379,7 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
         return;
       }
 
-      // Archivos no-audio: validar firma real y procesar localmente con el motor canónico
+      // Archivos estructurados o documentos visuales: validar firma real y procesar con el motor canónico
       const binaryMode = isBinaryDocumentOrMidi(file.name);
       const textContent = binaryMode
         ? undefined
@@ -357,7 +405,7 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
             },
           });
           setVisualNotice(
-            'Documento visual listo para mostrar en el atril como imagen/PDF de referencia. Este tipo de archivo conserva la partitura visual original sin convertir automáticamente las notas impresas.'
+            'Documento visual listo para mostrar en el atril como referencia. Conservamos la partitura original tal como fue subida sin inventar notas.'
           );
           if (onOpenInMusicStand) {
             onOpenInMusicStand(payload, {
@@ -375,7 +423,7 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
       );
       if (category === 'UNKNOWN_UNSUPPORTED') {
         setFriendlyError(
-          'No reconocimos el formato de este archivo. Puedes subir MP3, WAV, M4A, FLAC, OGG, MIDI, MusicXML, ChordPro, TAB, TXT, PDF o imágenes.'
+          'No reconocimos el formato de este archivo. Verifica que sea audio, partitura, cifrado o documento visual compatible.'
         );
         return;
       }
@@ -482,17 +530,28 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
     }
   };
 
+  const handleDirectAudioJobStarted = (job: AutoConvertAudioResultDTO) => {
+    setFriendlyError(null);
+    setCompletedDraft(null);
+    setActiveAudioJob(job);
+    saveActiveJobIdToSession(job.jobId);
+    void refreshLibrary();
+  };
+
   const friendlyProgress = mapJobToFriendlyStage(activeAudioJob);
   const isJobInProgress =
     activeAudioJob && (activeAudioJob.status === 'PENDING' || activeAudioJob.status === 'PROCESSING');
 
   return (
-    <main className="conversion-center-workspace friendly-church-ux" aria-label="Convertidor musical de Worship Studio">
+    <main
+      className="conversion-center-workspace friendly-church-ux"
+      aria-label="Convertidor musical de Worship Studio"
+    >
       <header className="conversion-hero-header">
         <div>
           <h1 className="conversion-hero-title">Convierte tu canción en material musical</h1>
           <p className="conversion-hero-subtitle">
-            Sube tu canción y Worship Studio preparará automáticamente los materiales para tu atril digital.
+            Sube una canción o proporciona un enlace autorizado. Worship Studio preparará automáticamente el material disponible para tus músicos.
           </p>
         </div>
         {onClose && (
@@ -520,13 +579,22 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
         >
           📚 Biblioteca de canciones ({libraryItems.length})
         </button>
-        {completedDraft && (
+        {isReviewer && completedDraft && (
           <button
             type="button"
             className={`tab-pill ${activeTab === 'review' ? 'active' : ''}`}
             onClick={() => setActiveTab('review')}
           >
             ✏️ Revisar música
+          </button>
+        )}
+        {isSuperAdmin && (
+          <button
+            type="button"
+            className={`tab-pill ${activeTab === 'diagnostics' ? 'active' : ''}`}
+            onClick={() => setActiveTab('diagnostics')}
+          >
+            🛠️ Diagnósticos técnicos
           </button>
         )}
       </nav>
@@ -538,12 +606,21 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
             <p>{friendlyError}</p>
           </div>
           <div className="error-banner-actions">
-            {activeAudioJob && (activeAudioJob.status === 'FAILED' || activeAudioJob.status === 'CANCELLED') && (
-              <button type="button" className="btn-secondary-action" onClick={() => void handleRetryActiveJob()}>
-                Intentar nuevamente
-              </button>
-            )}
-            <button type="button" className="btn-link-dismiss" onClick={() => setFriendlyError(null)}>
+            {activeAudioJob &&
+              (activeAudioJob.status === 'FAILED' || activeAudioJob.status === 'CANCELLED') && (
+                <button
+                  type="button"
+                  className="btn-secondary-action"
+                  onClick={() => void handleRetryActiveJob()}
+                >
+                  Intentar nuevamente
+                </button>
+              )}
+            <button
+              type="button"
+              className="btn-link-dismiss"
+              onClick={() => setFriendlyError(null)}
+            >
               Cerrar aviso
             </button>
           </div>
@@ -552,69 +629,126 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
 
       {activeTab === 'convert' && (
         <div className="conversion-main-flow">
-          <section
-            className={`friendly-upload-dropzone ${isDragging ? 'dragging' : ''}`}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setIsDragging(true);
-            }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setIsDragging(false);
-              const f = e.dataTransfer.files?.[0];
-              if (f) void processSelectedFile(f);
-            }}
-            onClick={() => fileInputRef.current?.click()}
-            role="button"
-            tabIndex={0}
-            aria-label="Subir archivo musical o grabación"
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                fileInputRef.current?.click();
-              }
-            }}
-          >
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept={UNIVERSAL_ACCEPT_ATTR}
-              className="visually-hidden-input"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void processSelectedFile(f);
-                e.target.value = '';
-              }}
-            />
-            <div className="upload-dropzone-icon" aria-hidden="true">🎶</div>
-            <h2 className="upload-dropzone-title">
-              {isSubmittingUpload
-                ? 'Subiendo tu canción...'
-                : 'Arrastra tu grabación o partitura aquí, o haz clic para elegir un archivo'}
-            </h2>
-            <p className="upload-dropzone-formats">
-              Formatos compatibles: Audio (MP3, WAV, M4A, FLAC, OGG) · Partituras y cifrados (MIDI, MusicXML, ChordPro, PRO, CRD, TAB, TXT) · Documentos visuales (PDF, PNG, JPG, WEBP, TIFF)
-            </p>
-            <div
-              className="upload-optional-lyrics-toggle"
-              onClick={(e) => e.stopPropagation()}
+          <div className="input-source-switcher" role="group" aria-label="Elige cómo agregar tu canción">
+            <button
+              type="button"
+              className={`source-mode-btn ${inputSourceMode === 'file' ? 'active' : ''}`}
+              onClick={() => setInputSourceMode('file')}
             >
-              <label>
-                <input
-                  type="checkbox"
-                  checked={enableVocalLyricsAssist}
-                  onChange={(e) => setEnableVocalLyricsAssist(e.target.checked)}
-                />{' '}
-                Intentar reconocer letra de la voz (borrador para revisión)
-              </label>
-            </div>
-          </section>
+              📁 Subir archivo musical
+            </button>
+            <button
+              type="button"
+              className={`source-mode-btn ${inputSourceMode === 'link' ? 'active' : ''}`}
+              onClick={() => setInputSourceMode('link')}
+            >
+              🔗 Utilizar un enlace de canción
+            </button>
+          </div>
 
-          {selectedFile && !activeAudioJob && !structuredExport && !visualNotice && !friendlyError && (
-            <div className="selected-file-banner" role="status">
-              Archivo seleccionado: <strong>{selectedFile.name}</strong>
-            </div>
+          {inputSourceMode === 'file' ? (
+            <>
+              <section
+                className={`friendly-upload-dropzone ${isDragging ? 'dragging' : ''}`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDragging(false);
+                  const f = e.dataTransfer.files?.[0];
+                  if (f) void handleFileChosen(f);
+                }}
+                onClick={() => fileInputRef.current?.click()}
+                role="button"
+                tabIndex={0}
+                aria-label="Subir archivo musical o grabación"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept={UNIVERSAL_ACCEPT_ATTR}
+                  className="visually-hidden-input"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleFileChosen(f);
+                    e.target.value = '';
+                  }}
+                />
+                <div className="upload-dropzone-icon" aria-hidden="true">
+                  🎶
+                </div>
+                <h2 className="upload-dropzone-title">
+                  Arrastra tu canción o partitura aquí, o haz clic para elegir un archivo
+                </h2>
+                <p className="upload-dropzone-formats">
+                  Formatos compatibles: {supportedSummaryLabels}
+                </p>
+              </section>
+
+              {pendingFile && (
+                <section className="pending-file-card" aria-label="Archivo seleccionado">
+                  <div className="pending-file-details">
+                    <div>
+                      <strong>{pendingFile.name}</strong>
+                      <div className="pending-file-meta">
+                        <span>Tamaño: {formatFileSizeSpanish(pendingFile.size)}</span>
+                        {formatDurationSpanish(pendingFileDurationSec) && (
+                          <span>Duración: {formatDurationSpanish(pendingFileDurationSec)}</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="ready-primary-actions">
+                      <button
+                        type="button"
+                        className="btn-primary-action"
+                        onClick={() => void submitPendingFileForConversion()}
+                        disabled={isSubmittingUpload}
+                      >
+                        {isSubmittingUpload ? 'Iniciando conversión...' : 'Convertir canción'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary-action"
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={isSubmittingUpload}
+                      >
+                        Cambiar archivo
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary-action"
+                        onClick={clearPendingFile}
+                        disabled={isSubmittingUpload}
+                      >
+                        Quitar
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              )}
+            </>
+          ) : (
+            <AuthorizedLinkInputPanel
+              client={client}
+              canUploadOrLink={canUploadOrLink}
+              initialSongId={linkedSongId}
+              onDirectAudioJobStarted={handleDirectAudioJobStarted}
+              onSwitchToUploadForSong={(songIdFromLink) => {
+                if (songIdFromLink) setLinkedSongId(songIdFromLink);
+                setInputSourceMode('file');
+              }}
+              onError={(msg) => setFriendlyError(msg)}
+            />
           )}
 
           {visualNotice && (
@@ -628,7 +762,7 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
             <section className="friendly-progress-card" aria-label="Progreso de tu canción">
               <div className="progress-card-top">
                 <div>
-                  <h3>{activeAudioJob.title || selectedFile?.name || 'Tu canción'}</h3>
+                  <h3>{activeAudioJob.title || pendingFile?.name || 'Tu canción'}</h3>
                   <p className="progress-friendly-label">{friendlyProgress.label}</p>
                 </div>
                 {typeof friendlyProgress.progressPercent === 'number' && (
@@ -668,23 +802,30 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
                 </div>
               )}
 
-              {(activeAudioJob.status === 'REVIEW_REQUIRED' || activeAudioJob.status === 'COMPLETED') && (
+              {(activeAudioJob.status === 'REVIEW_REQUIRED' ||
+                activeAudioJob.status === 'COMPLETED') && (
                 <div className="conversion-ready-summary">
                   {completedDraft && (
                     <div className="ready-musical-facts">
                       {completedDraft.detectedKey && (
-                        <span>Tonalidad: <strong>{completedDraft.detectedKey}</strong></span>
+                        <span>
+                          Tonalidad: <strong>{completedDraft.detectedKey}</strong>
+                        </span>
                       )}
                       {completedDraft.detectedBpm && (
-                        <span>Tempo: <strong>{completedDraft.detectedBpm} BPM</strong></span>
+                        <span>
+                          Tempo: <strong>{completedDraft.detectedBpm} BPM</strong>
+                        </span>
                       )}
                       {completedDraft.detectedTimeSignature && (
-                        <span>Compás: <strong>{completedDraft.detectedTimeSignature}</strong></span>
+                        <span>
+                          Compás: <strong>{completedDraft.detectedTimeSignature}</strong>
+                        </span>
                       )}
                       {completedDraft.analysisSummary.tracks &&
                         completedDraft.analysisSummary.tracks.length > 0 && (
                           <span>
-                            Instrumentos detectados:{' '}
+                            Instrumentos disponibles:{' '}
                             <strong>
                               {completedDraft.analysisSummary.tracks
                                 .map((t) => t.displayName)
@@ -697,7 +838,7 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
 
                   {activeAudioJob.needsHumanReview && (
                     <p className="ready-review-gentle-hint">
-                      Algunos acordes o compases pueden requerir un ajuste rápido de oído; puedes abrirla ya en tu atril o revisarla cuando quieras.
+                      Ya puedes abrir tu canción en el Atril Digital. Algunos compases pueden beneficiarse de un ajuste rápido por un revisor musical.
                     </p>
                   )}
 
@@ -707,12 +848,16 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
                         (fmt) => {
                           const target = completedDraft.targets[fmt];
                           const label = mapReadingFormatToSpanishLabel(fmt);
+                          const badge = mapAvailabilityToSpanishBadge(
+                            target?.availabilityStatus,
+                            Boolean(target?.generatable && target?.content)
+                          );
                           if (target?.generatable && target.content) {
                             return (
                               <button
                                 key={fmt}
                                 type="button"
-                                className="btn-download-chip"
+                                className={`btn-download-chip format-availability-chip tone-${badge.tone}`}
                                 onClick={() =>
                                   handleDownloadArtifact(
                                     target.filename,
@@ -721,8 +866,9 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
                                     target.isBinary
                                   )
                                 }
+                                title={badge.label}
                               >
-                                ⬇ Descargar {label}
+                                ⬇ {label} — {badge.label}
                               </button>
                             );
                           }
@@ -749,13 +895,13 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
                       📖 Abrir en Atril Digital
                     </button>
 
-                    {completedDraft && (
+                    {isReviewer && completedDraft && (
                       <button
                         type="button"
                         className="btn-secondary-action"
                         onClick={() => setActiveTab('review')}
                       >
-                        ✏️ Revisar y ajustar música
+                        ✏️ Revisar y aprobar música
                       </button>
                     )}
                   </div>
@@ -767,7 +913,9 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
           {structuredExport?.canonicalPayload && (
             <section className="conversion-ready-summary" aria-label="Material musical preparado">
               <h3>{structuredExport.canonicalPayload.title}</h3>
-              <p>Tu archivo se organizó correctamente y ya está listo para leerse en el atril digital.</p>
+              <p>
+                Tu archivo se organizó correctamente y ya está listo para leerse en el atril digital.
+              </p>
               <div className="ready-primary-actions">
                 {onOpenInMusicStand && (
                   <button
@@ -807,14 +955,6 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
               )}
             </section>
           )}
-
-          {/* Panel técnico estrictamente visible solo para Administradores */}
-          {isAdmin && diagnostics.length > 0 && (
-            <details className="admin-technical-panel">
-              <summary>Diagnósticos del sistema (solo administración)</summary>
-              <DiagnosticPanel diagnostics={diagnostics} />
-            </details>
-          )}
         </div>
       )}
 
@@ -822,16 +962,17 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
         <MusicalLibraryPanel
           items={libraryItems}
           isLoading={isLoadingLibrary}
+          canReview={isReviewer}
           onRefresh={() => void refreshLibrary()}
           onOpenInStand={(item) => void handleOpenLibraryItemInStand(item)}
           onOpenReview={(item) => void handleOpenLibraryItemReview(item)}
         />
       )}
 
-      {activeTab === 'review' && completedDraft && (
+      {activeTab === 'review' && isReviewer && completedDraft && (
         <MusicalReviewPanel
           draft={completedDraft}
-          canApproveOfficial={canApproveOfficial}
+          canApproveOfficial={isReviewer}
           isSaving={isSavingReview}
           feedbackMessage={reviewFeedback}
           onBack={() => setActiveTab('convert')}
@@ -846,7 +987,51 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
                 payload
               );
               setCompletedDraft(updated);
-              setReviewFeedback('Ajustes guardados. Los materiales del atril ya están actualizados.');
+              setReviewFeedback(
+                'Ajustes guardados. Los materiales del atril ya están actualizados.'
+              );
+              void refreshLibrary();
+            } catch (err) {
+              setFriendlyError(
+                formatFriendlyErrorMessage(err instanceof Error ? err.message : String(err))
+              );
+            } finally {
+              setIsSavingReview(false);
+            }
+          }}
+          onRequestCorrections={async () => {
+            setIsSavingReview(true);
+            setReviewFeedback(null);
+            try {
+              const updated = await client.reviewAudioDraft(
+                completedDraft.audioAssetId,
+                completedDraft.proposalId,
+                { decision: 'CORRECTION_REQUESTED' }
+              );
+              setCompletedDraft(updated);
+              setReviewFeedback('Borrador marcado para correcciones adicionales.');
+              void refreshLibrary();
+            } catch (err) {
+              setFriendlyError(
+                formatFriendlyErrorMessage(err instanceof Error ? err.message : String(err))
+              );
+            } finally {
+              setIsSavingReview(false);
+            }
+          }}
+          onRejectDraft={async () => {
+            setIsSavingReview(true);
+            setReviewFeedback(null);
+            try {
+              const updated = await client.reviewAudioDraft(
+                completedDraft.audioAssetId,
+                completedDraft.proposalId,
+                { decision: 'REJECTED' }
+              );
+              setCompletedDraft(updated);
+              setReviewFeedback(
+                'Borrador rechazado. La versión oficial de la canción permanece intacta.'
+              );
               void refreshLibrary();
             } catch (err) {
               setFriendlyError(
@@ -876,6 +1061,12 @@ export const ConversionCenterWorkspace: React.FC<ConversionCenterWorkspaceProps>
             }
           }}
         />
+      )}
+
+      {activeTab === 'diagnostics' && isSuperAdmin && (
+        <SuperAdminDiagnosticsPanel client={client}>
+          {diagnostics.length > 0 && <DiagnosticPanel diagnostics={diagnostics} />}
+        </SuperAdminDiagnosticsPanel>
       )}
     </main>
   );

@@ -178,12 +178,12 @@ describe('Master Platform — Single-Step Auto Conversion, Queue, Review & Libra
 
     const wavBuf = buildSynthToneWavBuffer(3.0, 440);
 
-    // RBAC: MUSICIAN cannot auto-convert without songs:create
+    // RBAC (GATE 8 §8): VIEWER (read-only) cannot auto-convert; MUSICIAN can upload own audio
     const deniedRes = await app.inject({
       method: 'POST',
       url: '/api/v1/audio/auto-convert',
       headers: {
-        authorization: `Bearer ${musicianToken}`,
+        authorization: `Bearer ${viewerToken}`,
         'content-type': 'application/json',
       },
       payload: JSON.stringify({

@@ -10,6 +10,7 @@ import type { MusicLibraryItemDTO } from '../../core/api/api-client.ts';
 export interface MusicalLibraryPanelProps {
   readonly items: readonly MusicLibraryItemDTO[];
   readonly isLoading: boolean;
+  readonly canReview?: boolean;
   readonly onRefresh: () => void;
   readonly onOpenInStand: (item: MusicLibraryItemDTO) => void;
   readonly onOpenReview: (item: MusicLibraryItemDTO) => void;
@@ -26,6 +27,7 @@ const REVIEW_LABEL_MAP: Readonly<Record<MusicLibraryItemDTO['humanReviewStatus']
 export const MusicalLibraryPanel: React.FC<MusicalLibraryPanelProps> = ({
   items,
   isLoading,
+  canReview = true,
   onRefresh,
   onOpenInStand,
   onOpenReview,
@@ -166,7 +168,7 @@ export const MusicalLibraryPanel: React.FC<MusicalLibraryPanelProps> = ({
                       📖 Abrir en Atril Digital
                     </button>
                   )}
-                  {item.audioAssetId && item.latestProposalId && (
+                  {canReview && item.audioAssetId && item.latestProposalId && (
                     <button
                       type="button"
                       className="btn-secondary-action"

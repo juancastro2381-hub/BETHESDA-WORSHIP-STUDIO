@@ -39,7 +39,7 @@ describe('Master Platform — Musician-First Spanish Conversion & Library UX', (
       completedAt: null,
     });
     assert.strictEqual(analyzing.code, 'ANALYZING');
-    assert.strictEqual(analyzing.label, 'Analizando la música');
+    assert.strictEqual(analyzing.label, 'Preparando el material musical');
 
     const ready = mapJobToFriendlyStage({
       jobId: 'j1',
@@ -109,7 +109,7 @@ describe('Master Platform — Musician-First Spanish Conversion & Library UX', (
       'utf8'
     );
     assert.ok(convSrc.includes('Convierte tu canción en material musical'));
-    assert.ok(convSrc.includes('isAdmin && diagnostics.length > 0'));
+    assert.ok(convSrc.includes('isSuperAdmin'));
     assert.strictEqual(convSrc.includes('<audio'), false);
   });
 });

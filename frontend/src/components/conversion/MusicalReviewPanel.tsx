@@ -24,6 +24,8 @@ export interface MusicalReviewPanelProps {
     measureChords?: Array<{ measureNumber: number; chords: string[] }>;
   }) => Promise<void>;
   readonly onApproveOfficial: () => Promise<void>;
+  readonly onRequestCorrections?: () => Promise<void>;
+  readonly onRejectDraft?: () => Promise<void>;
   readonly onOpenInStand: () => void;
   readonly onBack: () => void;
 }
@@ -35,6 +37,8 @@ export const MusicalReviewPanel: React.FC<MusicalReviewPanelProps> = ({
   feedbackMessage,
   onSaveChanges,
   onApproveOfficial,
+  onRequestCorrections,
+  onRejectDraft,
   onOpenInStand,
   onBack,
 }) => {
@@ -257,6 +261,19 @@ export const MusicalReviewPanel: React.FC<MusicalReviewPanelProps> = ({
           </div>
         )}
 
+        {draft.analysisSummary.tracks && draft.analysisSummary.tracks.length > 0 && (
+          <div className="review-block">
+            <h3>Pistas e instrumentos identificados</h3>
+            <div className="review-tracks-summary">
+              {draft.analysisSummary.tracks.map((tr) => (
+                <span key={tr.trackId} className="library-pill inst-pill">
+                  {tr.displayName} ({tr.notesCount} notas)
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="review-block">
           <label className="full-width-label">
             Letra verificada (se incluirá en Cifrado con Letra y Letra Sola)
@@ -294,14 +311,36 @@ export const MusicalReviewPanel: React.FC<MusicalReviewPanelProps> = ({
           </button>
 
           {canApproveOfficial && (
-            <button
-              type="button"
-              className="btn-approve-action"
-              onClick={() => void onApproveOfficial()}
-              disabled={isSaving}
-            >
-              ✅ Confirmar como versión oficial
-            </button>
+            <>
+              {onRequestCorrections && (
+                <button
+                  type="button"
+                  className="btn-secondary-action"
+                  onClick={() => void onRequestCorrections()}
+                  disabled={isSaving}
+                >
+                  📝 Solicitar ajustes
+                </button>
+              )}
+              {onRejectDraft && (
+                <button
+                  type="button"
+                  className="btn-danger-outline"
+                  onClick={() => void onRejectDraft()}
+                  disabled={isSaving}
+                >
+                  ✖ Rechazar borrador
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-approve-action"
+                onClick={() => void onApproveOfficial()}
+                disabled={isSaving}
+              >
+                ✅ Aprobar y publicar versión
+              </button>
+            </>
           )}
         </footer>
       </form>

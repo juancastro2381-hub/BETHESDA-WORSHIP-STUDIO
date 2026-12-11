@@ -1880,6 +1880,60 @@ export class BethesdaApiClient {
     const json = await res.json();
     return json.data;
   }
+
+  /**
+   * Valida y registra una referencia conforme de YouTube sin descargar medios ni audio.
+   */
+  public async registerYouTubeLink(payload: {
+    url: string;
+    songId?: string;
+    title?: string;
+    associateWithSong?: boolean;
+  }): Promise<YouTubeLinkReferenceDTO> {
+    const res = await this.fetchWithAuth('/audio/links/youtube', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw await ApiError.fromResponse(res);
+    }
+    const json = await res.json();
+    return json.data;
+  }
+
+  /**
+   * Importa un archivo de audio desde un enlace HTTPS directo autorizado (con protección SSRF).
+   */
+  public async ingestDirectAudioUrl(payload: {
+    url: string;
+    songId?: string;
+    title?: string;
+    idempotencyKey?: string;
+  }): Promise<AutoConvertAudioResultDTO> {
+    const res = await this.fetchWithAuth('/audio/links/direct-audio', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw await ApiError.fromResponse(res);
+    }
+    const json = await res.json();
+    return json.data;
+  }
+
+  /**
+   * Consulta diagnósticos técnicos internos (solo SUPER_ADMIN).
+   */
+  public async getSuperAdminAudioDiagnostics(): Promise<SuperAdminAudioDiagnosticsDTO> {
+    const res = await this.fetchWithAuth('/audio/diagnostics', { method: 'GET' });
+    if (!res.ok) {
+      throw await ApiError.fromResponse(res);
+    }
+    const json = await res.json();
+    return json.data;
+  }
 }
 
 export type AudioConversionWorkflowStateDTO =
@@ -1895,9 +1949,55 @@ export type AudioConversionWorkflowStateDTO =
   | 'REJECTED'
   | 'FAILED';
 
+export type FormatAvailabilityStatusDTO =
+  | 'GENERATED'
+  | 'GENERATED_REQUIRES_REVIEW'
+  | 'PARTIALLY_GENERATED'
+  | 'NOT_GENERATABLE';
+
+export interface YouTubeLinkReferenceDTO {
+  readonly videoId: string;
+  readonly canonicalUrl: string;
+  readonly embedUrl: string;
+  readonly title: string;
+  readonly authorName: string | null;
+  readonly thumbnailUrl: string | null;
+  readonly complianceMode: 'YOUTUBE_REFERENCE_ONLY';
+  readonly songId: string | null;
+  readonly sourceId: string | null;
+  readonly guidanceMessage: string;
+}
+
+export interface SuperAdminAudioDiagnosticsDTO {
+  readonly worker: {
+    readonly ready: boolean;
+    readonly workerScriptExists: boolean;
+    readonly daemonAlive: boolean;
+    readonly daemonBusy: boolean;
+  };
+  readonly queue: {
+    readonly activeJobs: number;
+    readonly pendingJobs: number;
+    readonly maxConcurrentJobs: number;
+  };
+  readonly recentJobs: ReadonlyArray<{
+    readonly jobId: string;
+    readonly status: string;
+    readonly progress: number;
+    readonly errorCode: string | null;
+    readonly createdAt: string;
+    readonly completedAt: string | null;
+  }>;
+  readonly localModels: {
+    readonly basicPitchOnnxAvailable: boolean;
+    readonly demucsCacheAvailable: boolean;
+  };
+}
+
 export interface GeneratedTargetArtifactDTO {
   readonly format: 'CHORD_PRO' | 'MUSIC_XML' | 'MIDI' | 'TABLATURE' | 'LYRICS_ONLY';
   readonly status: 'DRAFT_READY' | 'REVIEW_REQUIRED' | 'NOT_GENERATABLE';
+  readonly availabilityStatus?: FormatAvailabilityStatusDTO;
   readonly generatable: boolean;
   readonly confidence: number;
   readonly reason: string;
